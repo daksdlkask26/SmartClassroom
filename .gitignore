@@ -15,6 +15,9 @@ serviceAccountKey.json
 secrets.h
 !secrets.example.h
 
+# Thư mục sketch Arduino do firmware/script/sync-sketch.cjs sinh ra (sửa code ở firmware/src, include)
+firmware/smartclassroom/
+
 # ==============================================================
 # LaTeX: file sinh ra khi biên dịch (giữ lại .tex và .pdf)
 # ==============================================================
