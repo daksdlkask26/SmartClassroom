@@ -113,7 +113,16 @@ function telegramConfig(env) {
   for (const id of allowedChatIds) {
     if (!TELEGRAM_CHAT_ID.test(id)) throw new Error(`TELEGRAM_ALLOWED_CHAT_IDS có "${id}" không phải chat ID (số nguyên)`);
   }
-  return Object.freeze({ token, username, allowedChatIds: Object.freeze([...new Set(allowedChatIds)]) });
+  // Mã cho API quản lý từ máy khác (tuỳ chọn). Không đặt: chỉ quản lý được từ chính máy chủ (middleware/telegram-admin.js).
+  const adminToken = str(env, 'TELEGRAM_ADMIN_TOKEN', undefined);
+  if (adminToken !== undefined && adminToken.length < 16) {
+    throw new Error('TELEGRAM_ADMIN_TOKEN quá ngắn: cần ít nhất 16 ký tự ngẫu nhiên (hoặc để trống)');
+  }
+  return Object.freeze({
+    token, username, adminToken: adminToken ?? null,
+    // Danh sách DUYỆT SẴN: người trong đây gửi /start là vào thẳng danh sách nhận, không cần chờ duyệt
+    allowedChatIds: Object.freeze([...new Set(allowedChatIds)]),
+  });
 }
 
 /**
@@ -181,7 +190,10 @@ export function describeConfig(cfg) {
     mqtt: { url: cfg.mqtt.url, username: cfg.mqtt.username ?? null, password: cfg.mqtt.password ? '***' : null },
     firebase: cfg.firebase ? { projectId: cfg.firebase.projectId, emulator: cfg.firebase.emulatorHost } : null,
     telegram: cfg.telegram
-      ? { username: cfg.telegram.username, token: '***', allowedChatIds: cfg.telegram.allowedChatIds.length || 'tất cả' }
+      ? {
+        username: cfg.telegram.username, token: '***', adminToken: cfg.telegram.adminToken ? '***' : null,
+        preApprovedChatIds: cfg.telegram.allowedChatIds.length,
+      }
       : null,
     historyProvider: cfg.historyProvider,
     historySeedHours: cfg.historySeedHours,

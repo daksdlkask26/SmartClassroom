@@ -60,7 +60,7 @@ export async function startServer({ config, log, host, pluginsDir }) {
   const watch = createDeviceWatch({ state, config });
   watch.start();
 
-  const plugins = await loadPlugins({ bus, state, config, log, dir: pluginsDir });
+  const plugins = await loadPlugins({ bus, state, config, log, dir: pluginsDir, mountHttp: app.mountPlugin });
 
   return {
     port: server.address().port,

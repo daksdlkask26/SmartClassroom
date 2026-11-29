@@ -1,6 +1,6 @@
 # Hợp đồng dữ liệu — Smart Classroom · Nhóm 16
 
-**Phiên bản 0.3.0 · bản đề xuất · 26/11/2026** — chờ Thành và Tuấn xác nhận.
+**Phiên bản 0.4.0 · bản đề xuất · 29/11/2026** — chờ Thành và Tuấn xác nhận.
 
 Tài liệu này quy định dữ liệu đi giữa **ESP32 ↔ MQTT ↔ Backend ↔ Trình duyệt**. Đây là chỗ duy nhất cả ba người cùng phụ thuộc, nên:
 
@@ -251,15 +251,43 @@ Plugin `server/src/plugins/telegram.js`, nhận lệnh bằng long polling (khô
 
 | Mục | Quy tắc |
 |---|---|
-| Lệnh | `/start` đăng ký nhận cảnh báo · `/stop` huỷ đăng ký · `/doam` độ ẩm mới nhất · `/trangthai` thiết bị và môi trường. Nhận cả dạng `/doam@TenBot`. Chỉ trả lời trong chat riêng |
-| Cảnh báo | Khi `humidity < telegram.humidityLow` hoặc `> telegram.humidityHigh` (đúng bằng ngưỡng thì không báo). `humidity = null` thì bỏ qua |
+| Lệnh | `/start` đăng ký nhận cảnh báo · `/stop` tạm dừng · `/trangthai` tình trạng thiết bị · `/doam` độ ẩm · `/nhietdo` nhiệt độ · `/khongkhi` CO₂ ước lượng. Nhận cả dạng `/doam@TenBot`. Chỉ trả lời trong chat riêng. Thứ tự này cũng là thứ tự trong menu lệnh của Telegram |
+| Đăng ký (cần duyệt) | `/start` lần đầu tạo **yêu cầu chờ duyệt** và trả mã chat ID. Yêu cầu giữ `telegram.pendingMin` phút kể từ lúc người dùng gửi `/start`, tối đa `telegram.pendingMax` yêu cầu cùng chờ (đầy thì bot báo "thử lại sau"). Quản trị viên nhập mã trên trang Telegram của website để duyệt; quá hạn thì tự xoá và bot nhắn người dùng gửi lại. `/start` lặp khi đang chờ **không** kéo dài giờ. Tối đa `telegram.subscribersMax` người nhận chính thức |
+| Tạm dừng | `/stop` = **tạm dừng**, người đó vẫn nằm trong danh sách (quản trị viên thấy nhãn TẠM DỪNG); `/start` lại thì bật lại ngay, không cần duyệt lại. `/stop` khi đang chờ thì huỷ yêu cầu |
+| Bot nhắn người dùng khi | được duyệt · bị từ chối · yêu cầu hết hạn · bị xoá khỏi danh sách. Quản trị viên tạm dừng / bật lại thì **không** nhắn |
+| Người chưa được duyệt | Chỉ nhận hướng dẫn và mã chat ID của chính họ; **không xem được số liệu**. Tin trả lời cho người chưa duyệt giới hạn một tin mỗi phút mỗi chat |
+| Duyệt sẵn | `TELEGRAM_ALLOWED_CHAT_IDS` trong `server/.env` = danh sách duyệt sẵn: người trong đó gửi `/start` là vào thẳng danh sách nhận. Để trống = không ai được duyệt sẵn |
+| Cảnh báo | Khi `humidity < telegram.humidityLow` hoặc `> telegram.humidityHigh` (đúng bằng ngưỡng thì không báo). `humidity = null` thì bỏ qua. Chỉ gửi cho người **đang nhận** |
 | Nghỉ giữa hai lần | `telegram.cooldownMin` phút, **tính riêng từng người nhận**, từ lần gửi **thành công** gần nhất. Trong thời gian nghỉ không gửi gì cho người đó, kể cả khi độ ẩm về bình thường rồi vượt lại hoặc chuyển từ thấp sang cao. Lưu qua lần khởi động lại |
-| Dữ liệu cũ | Theo đúng quy tắc của thanh trạng thái (mục 5): quá `timing.staleAfterS` hoặc `device.online = false` thì bot vẫn trả giá trị cuối nhưng ghi rõ "Dữ liệu cũ" |
+| Dữ liệu cũ | Theo đúng quy tắc của thanh trạng thái (mục 5): quá `timing.staleAfterS` hoặc `device.online = false` thì bot vẫn trả giá trị cuối, bỏ nhãn mức và ghi rõ "Dữ liệu cũ" |
+| Mức trong tin | 🟢 TỐT · 🟡 CẦN CHÚ Ý · 🔴 CẢNH BÁO, lấy từ `levels` của bản tin (đồng bộ trang Giám sát), thiếu thì tính theo `system.json → levels`. Nhiệt độ và CO₂ chỉ **hiển thị mức**, bot không gửi cảnh báo cho hai thông số này |
+| Định dạng tin | `parse_mode: HTML`, chỉ dùng thẻ `<b>`; Telegram từ chối định dạng thì tự gửi lại bản chữ thuần. `/doam`, `/nhietdo`: các dòng sát nhau. `/khongkhi`, `/trangthai`: mỗi dòng cách nhau một dòng trống |
 | Giả lập | `MODE=sim`: mọi tin bot gửi bắt đầu bằng `[GIẢ LẬP]`. Nên dùng bot riêng cho giả lập |
-| Người được dùng | `TELEGRAM_ALLOWED_CHAT_IDS` trong `server/.env`; để trống thì ai cũng dùng được. Người chưa được phép nhận lại chat ID của chính họ |
-| Lưu trữ | `server/data/telegram-<MODE>-<DEVICE_ID>.json` (người nhận, giờ cảnh báo gần nhất, offset tin đã xử lý). Có chat ID nên **không commit** |
+| Lưu trữ | `server/data/telegram-<MODE>-<DEVICE_ID>.json` (phiên bản 2: người nhận kèm trạng thái, ghi chú, tên Telegram; hàng chờ; offset). Quyền file `0600`, thư mục `0700`. Có chat ID và tên người dùng nên **không commit**. File phiên bản 1 tự chuyển: mọi người nhận cũ thành "đang nhận" |
+| Riêng tư | Log chỉ ghi chat ID rút gọn (4 số cuối), không ghi tên. Tên Telegram do người dùng tự đặt: server bỏ ký tự điều khiển và ký tự đảo chiều chữ, cắt 64 ký tự; trình duyệt luôn thoát HTML khi hiển thị |
 
-Câu trả lời `/doam`, `/trangthai` lúc bình thường trùng nguyên văn câu mẫu trên trang Telegram của website (`frontend/strings/vi.json` → `tg.reply.*`).
+Khung chat "ví dụ" trên trang Telegram của website dựng từ số liệu thật và **trùng nguyên văn** tin bot gửi
+(`frontend/js/core/bot-preview.js` + `frontend/strings/vi.json` → `tg.msg.*`); `server/test/telegram-messages.test.js` so từng chuỗi giữa hai bên.
+
+**API quản lý người nhận** (`/api/telegram/*`, chat ID luôn là chuỗi; lỗi dạng chuẩn mục 6):
+
+| API | Việc | Lỗi |
+|---|---|---|
+| `GET /subscribers` | `{ now, limits: { pendingMin, pendingMax, subscribersMax }, pending[], subscribers[] }` | 403 `FORBIDDEN` |
+| `GET /lookup/:chatId` | `{ pending }` — kiểm tra mã còn yêu cầu chờ không | 404 `NO_PENDING` · 409 `ALREADY_REGISTERED` · 400 `BAD_REQUEST` |
+| `POST /approve` `{ chatId, label? }` | duyệt, bot nhắn người dùng → `{ subscriber, notified }` | 404 `NO_PENDING` · 409 `ALREADY_REGISTERED` · 409 `LIMIT` |
+| `POST /reject` `{ chatId }` | từ chối → `{ notified }` | 404 `NO_PENDING` |
+| `POST /pause` · `/resume` `{ chatId }` | tạm dừng / bật lại → `{ subscriber }` | 404 `NOT_FOUND` |
+| `POST /remove` `{ chatId }` | xoá hẳn → `{ notified }` | 404 `NOT_FOUND` |
+
+`notified = false` nghĩa là bot không nhắn được (người dùng đã chặn bot) nhưng việc đã làm vẫn có hiệu lực.
+
+**Ai được gọi** (middleware `server/src/http/middleware/telegram-admin.js`; từ chối mặc định, mọi lỗi quyền đều là `403 FORBIDDEN` như nhau; độc lập với `requireAuth` vì hàm này hiện là hàm giữ chỗ cho qua tất cả):
+
+1. Yêu cầu ghi phải là `POST` JSON, và `Origin` (nếu có) phải trùng `Host` (chống CSRF).
+2. Đã đặt `TELEGRAM_ADMIN_TOKEN`: chỉ `Authorization: Bearer <token>` đúng được vào (so sánh thời gian cố định); sai quá 5 lần/phút thì khoá tạm (429).
+3. `AUTH_ENABLED=true`: chỉ phiên quản trị (`isAdminSession` trong `middleware/auth.js`, ID 8 hoàn thiện); không còn lối tắt tại máy chủ.
+4. Mặc định: chỉ từ chính máy chủ (địa chỉ nguồn loopback, `Host` là `localhost` / `127.0.0.1` / `[::1]`, không đi qua proxy `X-Forwarded-*`).
 
 ## 9. Quy trình thay đổi
 
@@ -290,3 +318,4 @@ Câu trả lời `/doam`, `/trangthai` lúc bình thường trùng nguyên văn 
 | 0.1.1 | 17/11/2026 | Thêm giá trị `reason: "telemetry"` cho tin `device` (chỉ thêm, không ảnh hưởng firmware) |
 | 0.2.0 | 22/11/2026 | Thêm `bootId` tùy chọn vào `telemetry` và Reading; thêm mục 8.1 (lược đồ Firestore) và 8.2 (hạn mức). Chỉ thêm, bản tin cũ không có `bootId` vẫn hợp lệ |
 | 0.3.0 | 26/11/2026 | Thêm `telegram: { username }` vào tin `hello` và `/api/state`; thêm mục 8.3 (bot Telegram). Chỉ thêm, không ảnh hưởng firmware |
+| 0.4.0 | 29/11/2026 | Mục 8.3: đăng ký cần quản trị viên duyệt, `/stop` = tạm dừng, thêm `/nhietdo` `/khongkhi`, tin bot dạng HTML kèm mức TỐT / CẦN CHÚ Ý / CẢNH BÁO, API `/api/telegram/*`. `system.json → telegram` thêm `pendingMin`, `pendingMax`, `subscribersMax`; file dữ liệu bot lên phiên bản 2. Chỉ thêm, không ảnh hưởng firmware |

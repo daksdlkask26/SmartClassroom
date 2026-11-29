@@ -9,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(method, path, body, { signal } = {}) {
+async function request(method, path, body, { signal, headers = {} } = {}) {
   let res;
   try {
     res = await fetch(path, {
@@ -18,6 +18,7 @@ async function request(method, path, body, { signal } = {}) {
       headers: {
         Accept: 'application/json',
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...headers,
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       credentials: 'same-origin',

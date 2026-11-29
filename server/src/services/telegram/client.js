@@ -5,6 +5,7 @@
 // - Lỗi được phân loại (TelegramError.kind) để nơi gọi quyết định thử lại, chờ hay bỏ.
 // - URL gọi API chứa token: mọi thông báo lỗi đều đi qua redact() trước khi ra ngoài.
 import { setTimeout as delay } from 'node:timers/promises';
+import { toPlain } from './text.js';
 
 export const API_BASE = 'https://api.telegram.org';
 
@@ -128,12 +129,21 @@ export function createTelegramClient({
       { signal, timeout: (timeout + 10) * 1000 },
     ),
 
-    /** Văn bản thuần (không parse_mode) để không bao giờ hỏng vì ký tự đặc biệt của Markdown. */
-    sendMessage: (chatId, text, { signal } = {}) => callWithRetry(
-      'sendMessage',
-      { chat_id: chatId, text, link_preview_options: { is_disabled: true } },
-      { signal },
-    ),
+    /**
+     * Tin dùng parse_mode HTML (chỉ <b>). Nếu Telegram báo không phân tích được định dạng (400 "can't parse entities")
+     * thì gửi lại bản chữ thuần ngay, để người dùng vẫn nhận được tin.
+     */
+    sendMessage: async (chatId, text, { signal } = {}) => {
+      const base = { chat_id: chatId, link_preview_options: { is_disabled: true } };
+      try {
+        return await callWithRetry('sendMessage', { ...base, text, parse_mode: 'HTML' }, { signal });
+      } catch (err) {
+        if (err instanceof TelegramError && err.kind === 'bad-request' && /can't parse|unsupported start tag|can't find end/i.test(err.description ?? '')) {
+          return callWithRetry('sendMessage', { ...base, text: toPlain(text) }, { signal });
+        }
+        throw err;
+      }
+    },
 
     setMyCommands: (commands, { signal } = {}) => callWithRetry('setMyCommands', { commands }, { signal }),
   };

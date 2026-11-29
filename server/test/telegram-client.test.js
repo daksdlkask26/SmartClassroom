@@ -33,8 +33,20 @@ test('gọi đúng phương thức, POST JSON, trả result', async () => {
   assert.equal((await c.getMe()).username, 'SmartClassroom16Bot');
   await c.sendMessage('111', 'xin chào');
   assert.match(calls[0].url, /\/bot123456789:[^/]+\/getMe$/);
-  assert.deepEqual(calls[1].body, { chat_id: '111', text: 'xin chào', link_preview_options: { is_disabled: true } });
-  assert.equal(calls[1].body.parse_mode, undefined); // văn bản thuần
+  assert.deepEqual(calls[1].body, { chat_id: '111', text: 'xin chào', parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+});
+
+test('sendMessage: Telegram không phân tích được định dạng (400 "can\'t parse entities") thì gửi lại bản chữ thuần; lỗi 400 khác thì không', async () => {
+  const { c, calls } = client([fail(400, "Bad Request: can't parse entities: Unsupported start tag \"x\" at byte offset 3"), ok({ message_id: 1 })]);
+  await c.sendMessage('111', '<b>Độ ẩm</b>: 64,5 % &lt;ok&gt;');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].body.parse_mode, 'HTML');
+  assert.equal(calls[1].body.parse_mode, undefined);
+  assert.equal(calls[1].body.text, 'Độ ẩm: 64,5 % <ok>');
+
+  const other = client([fail(400, 'Bad Request: chat not found')]);
+  await assert.rejects(other.c.sendMessage('111', 'a'), (e) => e.kind === 'bad-request');
+  assert.equal(other.calls.length, 1); // không gửi lại
 });
 
 test('phân loại lỗi: 401, 403, 409, 400, 429 (kèm retryAfter), 5xx', async () => {
