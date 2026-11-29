@@ -32,7 +32,7 @@ PowerShell chặn `npm.ps1` thì dùng `npm.cmd` thay `npm`. Hướng dẫn đ�
 | [`server/`](server/README.md) | **Backend duy nhất**: MQTT → WebSocket, REST, plugin Firestore và Telegram, giả lập ESP32, kiểm thử | Làm backend, plugin, chạy thử |
 | [`frontend/`](frontend/) | Giao diện web (HTML/CSS/JS thuần, không bước build), `server/` phục vụ tĩnh | Làm giao diện |
 | [`contract/`](contract/README.md) | **Hợp đồng dữ liệu**: topic MQTT, JSON, REST, WebSocket, ngưỡng, lược đồ Firestore | Viết firmware hoặc đổi định dạng dữ liệu |
-| [`firmware/`](firmware/README.md) | Mã ESP32 (PlatformIO) và bộ kiểm thử MQ-135 | Làm firmware |
+| [`firmware/`](firmware/README.md) | Mã ESP32 (nạp bằng Arduino IDE qua script gom file) và bộ kiểm thử MQ-135 | Làm firmware |
 | [`design/`](design/) | Thiết kế Figma "Room Instrument": kế hoạch, quyết định, bàn giao, token CSS | Hỏi "vì sao giao diện thế này" |
 | [`Docs/`](Docs/) | Thuyết minh (LaTeX và PDF), wireframe, prototype cũ, tài liệu của giảng viên | Viết báo cáo |
 | [`tools/`](tools/) | Kiểm tra giao diện bằng Chrome, kiểm tra báo cáo, xuất wireframe, biên dịch báo cáo | Kiểm thử và build |
