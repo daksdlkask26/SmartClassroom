@@ -58,7 +58,7 @@ test('register trả về ngay dù Telegram treo; close huỷ được ngay', as
   assert.ok(Date.now() - t1 < 500, 'close không huỷ được');
 });
 
-test('khởi động: mất mạng thì tự thử lại (báo warn một lần), rồi đăng ký 4 lệnh và bắt đầu nhận tin', async () => {
+test('khởi động: mất mạng thì tự thử lại (báo warn một lần), rồi đăng ký 6 lệnh và bắt đầu nhận tin', async () => {
   const fake = createFakeTelegram();
   for (let i = 0; i < 3; i++) fake.fail('getMe', err('network'));
   logs.length = 0;
@@ -67,7 +67,7 @@ test('khởi động: mất mạng thì tự thử lại (báo warn một lần)
   assert.equal(fake.count('getMe'), 4);
   assert.equal(logs.filter((l) => /Chưa kết nối được Telegram/.test(l[1])).length, 1);
   const cmds = fake.calls.find((c) => c.method === 'setMyCommands').args.commands.map((c) => c.command);
-  assert.deepEqual(cmds, ['doam', 'trangthai', 'start', 'stop']);
+  assert.deepEqual(cmds, ['start', 'stop', 'trangthai', 'doam', 'nhietdo', 'khongkhi']); // đăng ký và tổng quan trước, rồi các số đo
   await handle.close();
 });
 
@@ -92,20 +92,26 @@ test('tên bot trong .env khác bot thật của token: cảnh báo trong log', 
   await handle.close();
 });
 
-test('nhận lệnh: /start lưu người nhận ra file, trả lời có nhãn [GIẢ LẬP]; /doam trả số mới nhất; offset được lưu', async () => {
+test('nhận lệnh: /start tạo yêu cầu chờ duyệt (ra file, chưa nhận cảnh báo); được duyệt thì mới xem được số liệu; offset được lưu', async () => {
   const { fake, handle, state, file } = await start();
   await polling(fake);
-  fake.push({ text: '/start', chatId: 111 });
+  fake.push({ text: '/start', chatId: 111, extra: { from: { id: 111, first_name: 'Nguyễn', last_name: 'Văn An', username: 'vanan_21' } } });
   await until(() => fake.sent.length === 1, 'trả lời /start');
-  assert.match(fake.sent[0].text, /^\[GIẢ LẬP\] Đã đăng ký nhận cảnh báo độ ẩm phòng học\./);
-  await until(() => file().subscribers['111'], 'lưu người nhận');
+  assert.equal(fake.sent[0].text, '[GIẢ LẬP] Mã chat ID của bạn: <b>111</b>\nGửi mã này cho quản trị viên trong 30 phút để được duyệt nhận cảnh báo.');
+  await until(() => file().pending['111'], 'lưu yêu cầu chờ duyệt');
+  assert.equal(file().pending['111'].name, 'Nguyễn Văn An');
+  assert.deepEqual(file().subscribers, {}); // CHƯA phải người nhận
 
   state.applyReading({ receivedAt: new Date().toISOString(), seq: 1, temperature: 27.5, humidity: 64.5, co2: 850, sensors: { dht22: 'ok', mq135: 'ok' }, levels: {}, levelsSource: 'server' });
+  const approved = await handle.admin.approve('111', 'SV An');
+  assert.equal(approved.notified, true);
+  assert.equal(fake.sent[1].text, '[GIẢ LẬP] Tài khoản của bạn đã đăng ký nhận cảnh báo độ ẩm thành công.');
   fake.push({ text: '/doam', chatId: 111 });
-  await until(() => fake.sent.length === 2, 'trả lời /doam');
-  assert.match(fake.sent[1].text, /^\[GIẢ LẬP\] Độ ẩm hiện tại: 64,5 %/);
+  await until(() => fake.sent.length === 3, 'trả lời /doam sau khi duyệt');
+  assert.match(fake.sent[2].text, /^\[GIẢ LẬP\] <b>Độ ẩm<\/b>: 64,5 %\n🟢 TỐT/);
+  assert.equal(file().subscribers['111'].label, 'SV An');
   await handle.close();
-  assert.equal(file().nextUpdateOffset, 3);
+  assert.equal(file().nextUpdateOffset, 3); // 2 tin đã xử lý
 });
 
 test('khởi động lại: tiếp tục từ offset đã lưu, không xử lý lại tin cũ; người nhận vẫn còn', async () => {
@@ -119,7 +125,7 @@ test('khởi động lại: tiếp tục từ offset đã lưu, không xử lý 
   const b = await start({ dir });
   await polling(b.fake);
   assert.equal(b.fake.calls.find((c) => c.method === 'getUpdates').args.offset, 2);
-  assert.ok(b.file().subscribers['111']);
+  assert.ok(b.file().pending['111']); // yêu cầu chờ duyệt vẫn còn sau khi khởi động lại
   await b.handle.close();
 });
 
@@ -147,19 +153,122 @@ test('polling: 401 giữa chừng thì dừng polling, không thử lại liên 
   await handle.close();
 });
 
-test('trả lời thất bại vì người dùng đã chặn bot: xoá người nhận, polling vẫn chạy tiếp', async () => {
+test('trả lời thất bại vì người dùng đã chặn bot: xoá người đó khỏi danh sách, polling vẫn chạy tiếp', async () => {
   const fake = createFakeTelegram();
   const { handle, file } = await start({ fake });
   await polling(fake);
   fake.push({ text: '/start', chatId: 111 });
-  await until(() => fake.sent.length === 1, 'đăng ký');
+  await until(() => fake.sent.length === 1, 'tạo yêu cầu');
+  await handle.admin.approve('111');
+  await until(() => file().subscribers['111'], 'đã duyệt');
   fake.fail('sendMessage', err('forbidden'));
   fake.push({ text: '/doam', chatId: 111 });
-  await until(() => fake.count('sendMessage') === 2, 'thử trả lời');
   await until(() => !file().subscribers['111'], 'xoá người nhận');
   fake.push({ text: '/start', chatId: 222 });
   await until(() => fake.sent.some((m) => m.chatId === '222'), 'vẫn nhận lệnh');
   await handle.close();
+});
+
+test('duyệt / từ chối / xoá: bot nhắn người dùng; tạm dừng và bật lại bởi quản trị viên thì không nhắn; chặn bot thì báo "chưa nhắn được" nhưng việc đã làm vẫn giữ', async () => {
+  const fake = createFakeTelegram();
+  const { handle, file } = await start({ fake });
+  await polling(fake);
+  for (const id of [111, 222, 333]) fake.push({ text: '/start', chatId: id });
+  await until(() => fake.sent.length === 3, 'ba yêu cầu');
+  const sentBefore = fake.sent.length;
+
+  assert.equal((await handle.admin.approve('111')).notified, true);
+  assert.equal((await handle.admin.reject('222')).notified, true);
+  assert.deepEqual(fake.sent.slice(sentBefore).map((m) => [m.chatId, m.text.replace('[GIẢ LẬP] ', '')]), [
+    ['111', 'Tài khoản của bạn đã đăng ký nhận cảnh báo độ ẩm thành công.'],
+    ['222', 'Yêu cầu đăng ký của bạn đã bị từ chối.'],
+  ]);
+  assert.deepEqual(Object.keys(file().pending), ['333']);
+
+  const n = fake.sent.length;
+  await handle.admin.pause('111');
+  await handle.admin.resume('111');
+  assert.equal(fake.sent.length, n); // tạm dừng / bật lại: không nhắn
+  assert.equal(file().subscribers['111'].status, 'active');
+
+  assert.equal((await handle.admin.remove('111')).notified, true);
+  assert.match(fake.sent.at(-1).text, /Bạn đã bị gỡ khỏi danh sách nhận cảnh báo/);
+  assert.deepEqual(file().subscribers, {});
+
+  // người 333 đã chặn bot: duyệt vẫn thành công nhưng báo notified=false
+  fake.fail('sendMessage', (a) => (a.chatId === '333' ? err('forbidden') : null));
+  const r = await handle.admin.approve('333');
+  assert.equal(r.notified, false);
+  assert.equal(file().subscribers['333'].status, 'active');
+  await handle.close();
+});
+
+test('/stop của người dùng = tạm dừng (còn trong danh sách); /start lại thì bật lại, không cần duyệt', async () => {
+  const fake = createFakeTelegram();
+  const { handle, file } = await start({ fake });
+  await polling(fake);
+  fake.push({ text: '/start', chatId: 111 });
+  await until(() => fake.sent.length === 1, 'yêu cầu');
+  await handle.admin.approve('111');
+  fake.push({ text: '/stop', chatId: 111 });
+  await until(() => file().subscribers['111']?.status === 'paused', 'tạm dừng');
+  fake.push({ text: '/start', chatId: 111 });
+  await until(() => file().subscribers['111']?.status === 'active', 'bật lại');
+  assert.match(fake.sent.at(-1).text, /Đã bật lại nhận cảnh báo độ ẩm/);
+  await handle.close();
+});
+
+test('người trong TELEGRAM_ALLOWED_CHAT_IDS: /start là vào thẳng danh sách nhận', async () => {
+  const fake = createFakeTelegram();
+  const { handle, file } = await start({ fake, env: { TELEGRAM_ALLOWED_CHAT_IDS: '111' } });
+  await polling(fake);
+  fake.push({ text: '/start', chatId: 111 });
+  await until(() => fake.sent.length === 1, 'trả lời /start');
+  assert.equal(fake.sent[0].text, '[GIẢ LẬP] Tài khoản của bạn đã đăng ký nhận cảnh báo độ ẩm thành công.');
+  assert.equal(file().subscribers['111'].status, 'active');
+  assert.deepEqual(file().pending, {});
+  await handle.close();
+});
+
+test('yêu cầu hết hạn: bộ đếm nền xoá khỏi hàng chờ và nhắn người dùng gửi lại /start (chỉ một lần)', async () => {
+  const fake = createFakeTelegram();
+  const clock = { now: new Date() };
+  const config = loadConfig({ env: { TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_BOT_USERNAME: 'SmartClassroomTestBot', DATA_DIR: path.join(root, 'expire') }, contract });
+  const bus = createBus(log);
+  const handle = await register({ bus, state: createState({ bus }), config, log, createClient: fake.createClient, wait: fastWait, now: () => clock.now, sweepMs: 3_600_000 });
+  await polling(fake);
+  const file = () => JSON.parse(fs.readFileSync(path.join(root, 'expire', 'telegram-sim-sc-01.json'), 'utf8'));
+  fake.push({ text: '/start', chatId: 111, extra: { date: Math.floor(clock.now.getTime() / 1000) } });
+  await until(() => fake.sent.length === 1, 'yêu cầu');
+  assert.equal(handle.admin.list().pending.length, 1);
+
+  clock.now = new Date(clock.now.getTime() + 29 * 60_000);
+  await handle.sweep();
+  assert.equal(fake.sent.length, 1); // chưa hết hạn
+
+  clock.now = new Date(clock.now.getTime() + 2 * 60_000);
+  assert.equal(handle.admin.list().pending.length, 0); // hết hạn: ẩn ngay, không đợi lần dọn
+  await handle.sweep();
+  await handle.sweep();
+  assert.equal(fake.sent.length, 2);
+  assert.equal(fake.sent[1].text, '[GIẢ LẬP] Yêu cầu đăng ký đã hết hạn. Gửi /start để thử lại.');
+  assert.deepEqual(file().pending, {});
+  await handle.close();
+});
+
+test('log chỉ ghi chat ID rút gọn (4 số cuối), không ghi tên người dùng', async () => {
+  const fake = createFakeTelegram();
+  logs.length = 0;
+  const { handle } = await start({ fake });
+  await polling(fake);
+  fake.push({ text: '/start', chatId: 482916037, extra: { from: { id: 482916037, first_name: 'Bí mật', last_name: 'Danh tính' } } });
+  await until(() => fake.sent.length === 1, 'yêu cầu');
+  await handle.admin.approve('482916037');
+  await handle.close();
+  const all = logs.map((l) => l[1]).join('\n');
+  assert.ok(all.includes('…6037'));
+  assert.ok(!all.includes('482916037'));
+  assert.ok(!all.includes('Bí mật'));
 });
 
 test('dừng: huỷ long polling đang chờ ngay, ghi file xong rồi mới trả về', async () => {
@@ -170,7 +279,7 @@ test('dừng: huỷ long polling đang chờ ngay, ghi file xong rồi mới tr�
   const t0 = Date.now();
   await handle.close();
   assert.ok(Date.now() - t0 < 500);
-  assert.ok(file().subscribers['111']);
+  assert.ok(file().pending['111']);
   assert.ok(!fs.readdirSync(dir).some((f) => f.endsWith('.tmp')));
 });
 

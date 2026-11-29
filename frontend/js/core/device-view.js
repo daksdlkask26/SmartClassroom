@@ -1,7 +1,7 @@
-// Nội dung bảng "Tình trạng thiết bị" (DK-13 / MB-13) và câu trả lời mẫu của bot (DK-12).
+// Nội dung bảng "Tình trạng thiết bị" (DK-13 / MB-13). Câu trả lời mẫu của bot nằm ở core/bot-preview.js.
 // Hàm thuần, không đụng DOM: kiểm thử bằng node --test. Mỗi hàm trả { main, sub } hoặc chuỗi đã định dạng.
-import { STATUS, isLive } from './connection.js';
-import { formatNumber, formatTime, NO_VALUE } from './format.js';
+import { isLive } from './connection.js';
+import { formatTime, NO_VALUE } from './format.js';
 
 /** Hàng B (DHT22) / C (MQ-135). Không trực tiếp → "Không rõ" thay vì nói lại trạng thái cũ như thể còn đúng. */
 export function sensorRow(sensor, { status, latest, t }) {
@@ -41,28 +41,4 @@ export function portalName(deviceId = 'sc-01') {
 export function scalePercent(value, [min, max] = [0, 100]) {
   if (value == null || !Number.isFinite(value)) return null;
   return Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
-}
-
-/** Câu trả lời mẫu cho /doam và /trangthai, dựng từ số liệu thật đang có (ghi rõ "MINH HỌA" ở giao diện). */
-export function botReplies({ latest, device, status, config, t }) {
-  const low = config?.telegram?.humidityLow ?? 30;
-  const high = config?.telegram?.humidityHigh ?? 85;
-  const h = latest?.humidity ?? null;
-  if (!latest || h === null) {
-    return { doam: t('tg.reply.none'), trangthai: t('tg.reply.none') };
-  }
-  const time = formatTime(latest.receivedAt);
-  const v = formatNumber(h, 1);
-  const note = h > high ? t('tg.reply.high', { high }) : h < low ? t('tg.reply.low', { low }) : t('tg.reply.within', { low, high });
-  const online = device?.online !== false && status !== STATUS.DEVICE_OFFLINE;
-  return {
-    doam: t('tg.reply.doam', { v, time, note }),
-    trangthai: t('tg.reply.trangthai', {
-      state: t(online ? 'tg.state.online' : 'tg.state.offline'),
-      time,
-      h: v,
-      temp: formatNumber(latest.temperature, 1),
-      co2: formatNumber(latest.co2, 0),
-    }),
-  };
 }

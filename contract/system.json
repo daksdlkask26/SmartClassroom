@@ -1,5 +1,5 @@
 {
-  "contractVersion": "0.3.0",
+  "contractVersion": "0.4.0",
   "messageVersion": 1,
   "deviceId": "sc-01",
   "topics": {
@@ -70,7 +70,10 @@
   "telegram": {
     "humidityLow": 30,
     "humidityHigh": 85,
-    "cooldownMin": 30
+    "cooldownMin": 30,
+    "pendingMin": 30,
+    "pendingMax": 25,
+    "subscribersMax": 20
   },
   "led": {
     "count": 8,

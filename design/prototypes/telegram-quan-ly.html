@@ -1,0 +1,927 @@
+<!doctype html>
+<!--
+  PROTOTYPE: trang /telegram có thêm khu "Người nhận cảnh báo" (quản lý đăng ký).
+  - Chỉ để xem và bấm thử giao diện. KHÔNG có backend: dữ liệu giả, nằm trong trình duyệt, tải lại là mất.
+  - Dùng đúng CSS thật của frontend/ (tokens, panel, nút, toast, rail, thanh trạng thái, tab bar).
+  - Phần <style> "ri-tgadm" bên dưới là CSS MỚI của khu quản lý; khi duyệt xong thì chuyển sang frontend/css/pages/telegram.css.
+  - Thứ tự trên trang: 3 bước → quy tắc cảnh báo | hỏi nhanh bot → NGƯỜI NHẬN CẢNH BÁO (khu mới).
+  Mở: nhấp đôi file (Chrome) hoặc từ thư mục gốc dự án chạy `python3 -m http.server 8080`
+      rồi vào http://localhost:8080/design/prototypes/telegram-quan-ly.html
+  Xem các tình huống khác: đổi phần sau dấu # trên thanh địa chỉ (không cần tải lại trang)
+      #scenario=normal|empty|full|loading|error|off|guest   và có thể thêm &theme=body|lid
+      Ví dụ: ...telegram-quan-ly.html#scenario=full&theme=lid
+  Thử thêm bằng Console của trình duyệt (F12):
+      protoDemo.newRequest()  giả lập một người gửi /start (lần lượt từng người trong danh sách thử)
+      protoDemo.fast()        tua nhanh 25 phút để xem yêu cầu hết hạn
+      protoDemo.ask('alert')  đổi số liệu ví dụ của các lệnh đo: normal | watch | alert | offline | dhterror | warming | empty
+  Hoặc thêm vào #: &ask=alert  &start=registered|resumed|expired|full  &stop=none
+-->
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="data:,">
+  <title>Telegram · quản lý người nhận (prototype)</title>
+  <script>
+    (function () {
+      var m = /theme=(body|lid)/.exec(location.hash);
+      var dark = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches;
+      document.documentElement.setAttribute('data-theme', m ? m[1] : (dark ? 'lid' : 'body'));
+    })();
+  </script>
+  <link rel="stylesheet" href="../../frontend/css/tokens.css">
+  <link rel="stylesheet" href="../../frontend/css/fonts.css">
+  <link rel="stylesheet" href="../../frontend/css/base.css">
+  <link rel="stylesheet" href="../../frontend/css/layout.css">
+  <link rel="stylesheet" href="../../frontend/css/components/rail.css">
+  <link rel="stylesheet" href="../../frontend/css/components/statusbar.css">
+  <link rel="stylesheet" href="../../frontend/css/components/tabbar.css">
+  <link rel="stylesheet" href="../../frontend/css/components/panel.css">
+  <link rel="stylesheet" href="../../frontend/css/components/toast.css">
+  <link rel="stylesheet" href="../../frontend/css/pages/telegram.css">
+
+  <style>
+    /* =====================================================================
+       3 BƯỚC GỌN HƠN (sửa trực tiếp trong css/pages/telegram.css khi đưa vào frontend)
+       Thẻ chỉ cao theo nội dung; phần tử cuối mỗi thẻ (nút / khung bot trả lời) canh đáy thẳng hàng.
+       ===================================================================== */
+    .ri-tg__steps { gap: var(--space-4); }
+    .ri-tgstep { gap: var(--space-3); padding: var(--space-5); }
+    .ri-tgstep__title { gap: var(--space-3); font-size: var(--type-subtitle); }
+    .ri-tgstep__num { width: 28px; height: 28px; font-size: var(--type-body-sm); }
+    .ri-tgstep > :last-child { margin-top: auto; }
+    .ri-tgstep__inline { padding: 1px var(--space-2); background: var(--ink); color: var(--surface); font-family: var(--font-mono); font-size: .9em; font-weight: 600; white-space: nowrap; }
+
+    /* =====================================================================
+       HỎI NHANH BOT: 2 card con (/doam | /trangthai), mỗi card là KHUNG CHAT TELEGRAM xem trước
+       → chuyển sang css/pages/telegram.css, thay khối .ri-cmd cũ.
+       Nội dung khung chat = ĐÚNG chữ bot gửi (chữ in đậm + emoji 🟢🟡🔴), nên web và bot không mâu thuẫn.
+       ===================================================================== */
+    /* Chỉ MỘT lớp viền: bong bóng của bot. Hai cột cách nhau bằng một đường kẻ mảnh, không có khung card hay khung chat. */
+    /* Lưới lệnh: 3 cột (≥ 1280) · 2 cột (768–1279) · 1 cột (mobile). Đường kẻ mảnh giữa các ô, không có khung card. */
+    .ri-tgq { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-6); align-items: stretch; }
+    .ri-tgq__col { display: grid; gap: var(--space-3); align-content: start; min-width: 0; }
+    @media (min-width: 1280px) {
+      .ri-tgq__col:nth-child(3n+2), .ri-tgq__col:nth-child(3n) { padding-left: var(--space-6); border-left: var(--stroke-hair) solid var(--line); }
+      .ri-tgq__col:nth-child(n+4) { padding-top: var(--space-6); border-top: var(--stroke-hair) solid var(--line); }
+    }
+    @media (min-width: 768px) and (max-width: 1279.98px) {
+      .ri-tgq { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ri-tgq__col:nth-child(even) { padding-left: var(--space-6); border-left: var(--stroke-hair) solid var(--line); }
+      .ri-tgq__col:nth-child(n+3) { padding-top: var(--space-6); border-top: var(--stroke-hair) solid var(--line); }
+    }
+    .ri-tgq__msgs { display: grid; gap: var(--space-2); justify-items: start; min-width: 0; }
+    .ri-tgchat__note { margin-top: var(--space-1); font-family: var(--font-mono); font-size: var(--type-label); font-weight: 600; letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--ink-2); }
+    /* Nút lệnh và dòng mô tả cùng một hàng (mô tả nhỏ, tiết kiệm chỗ); hẹp quá thì mô tả tự xuống dòng */
+    .ri-tgq__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); min-width: 0; }
+    .ri-tgq__desc { font-size: var(--type-body-sm); font-weight: 600; line-height: var(--lh-heading); }
+    .ri-tgchat__me { justify-self: start; padding: var(--space-2) var(--space-3); background: var(--ink); color: var(--surface); font-family: var(--font-mono); font-size: var(--type-body-sm); font-weight: 600; }
+    .ri-tgchat__bot { justify-self: start; display: grid; gap: var(--space-2); max-width: 100%; padding: var(--space-4) var(--space-3); border: var(--stroke-hair) solid var(--line); background: var(--paper); font-size: var(--type-body-sm); line-height: var(--lh-body); }
+    .ri-tgchat__bot p { margin: 0; overflow-wrap: anywhere; }
+    .ri-tgchat__bot--spaced { gap: var(--space-5); }  /* mỗi dòng cách nhau một dòng trống, như tin có \n\n trong Telegram */
+    .ri-tgchat__bot strong { font-weight: 700; }
+    .ri-tgchat__nw { white-space: nowrap; }  /* cụm không được ngắt dòng: "30–85 %", "cập nhật 14:30"… */
+    @media (max-width: 767.98px) {
+      .ri-tgq { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+      .ri-tgq__col:nth-child(n+2) { padding-top: var(--space-4); border-top: var(--stroke-hair) solid var(--line); }
+      .ri-tg__ask .ri-panel__meta { display: inline; }  /* giữ chữ "minh họa" trên mobile (trang hiện tại ẩn meta ở đây) */
+    }
+
+    /* Thang độ ẩm hẹp hơn ~480 px thì dùng nhãn NGẮN có sẵn ("< 30 % BÁO"), để các nhãn không đè lên nhau.
+       (Trang hiện tại đã bị đè ~6 px ở 1280 px; cách này sửa luôn lỗi đó.) */
+    /* Quy tắc cảnh báo rộng hết hàng: hai nửa, trái = quy tắc + thang độ ẩm, phải = thời gian nghỉ + ghi chú */
+    @media (min-width: 1280px) {
+      .ri-tgrules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-8); align-items: start; }
+      .ri-tgrules__col + .ri-tgrules__col { padding-left: var(--space-8); border-left: var(--stroke-hair) solid var(--line); }
+      .ri-tgrules .ri-tgscale { margin-bottom: 0; }
+    }
+    .ri-tgscale { container-type: inline-size; }
+    @container (max-width: 480px) {
+      .ri-tgscale .is-long { display: none; }
+      .ri-tgscale .is-short { display: inline; }
+    }
+
+    /* =====================================================================
+       CSS MỚI cho khu quản lý (tiền tố ri-tgadm) → chuyển sang css/pages/telegram.css
+       Chỉ dùng token và component có sẵn; không thêm màu hay cỡ chữ mới.
+       ===================================================================== */
+
+    /* Lưới trang Telegram: 3 bước → quy tắc cảnh báo → lệnh của bot → quản lý người nhận (mỗi khối rộng hết hàng) */
+    .ri-tg { grid-template-areas: "link link" "rules rules" "ask ask" "manage manage"; }
+    .ri-tg__manage { grid-area: manage; }
+    @media (max-width: 1279.98px) { .ri-tg { grid-template-areas: "link" "rules" "ask" "manage"; } }
+
+    /* Nút nhỏ (trong hàng danh sách) và ô nhập dùng chung kiểu ri-field */
+    .ri-btn--sm { height: 40px; padding: 0 var(--space-4); font-size: var(--type-body-sm); }
+    .ri-field input {
+      flex: 1; min-width: 0; height: 100%; padding: 0;
+      border: 0; background: transparent; outline: 0;
+      font-family: var(--font-mono); font-size: var(--type-body);
+    }
+    .ri-field input::placeholder { color: var(--ink-2); font-family: var(--font-ui); }
+    .ri-field:focus-within { outline: var(--focus-ring); outline-offset: 2px; }
+    .ri-field input:disabled { color: var(--ink-2); cursor: not-allowed; }
+    .ri-banner { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-4); font-size: var(--type-body-sm); }
+    .ri-banner .ri-icon { margin-top: 1px; }
+    .ri-banner--error .ri-icon { color: var(--accent-alert-text); }
+    .ri-banner--warning .ri-icon { color: var(--accent-warn-text); }
+    .ri-banner__body { display: grid; gap: var(--space-3); min-width: 0; }
+    .ri-tg__manage dd { margin: 0; }
+
+    .ri-tgadm { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--space-6); align-items: start; }
+    .ri-tgadm__col { display: grid; gap: var(--space-6); min-width: 0; }
+    .ri-tgadm__sec { min-width: 0; padding: var(--space-5); border: var(--stroke-hair) solid var(--line-strong); }
+    .ri-tgadm__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-4); }
+    .ri-tgadm__hint { margin-bottom: var(--space-4); color: var(--ink-2); font-size: var(--type-body-sm); }
+    .ri-tgadm__lab { display: block; margin-bottom: var(--space-2); }
+    .ri-tgadm__row { display: flex; gap: var(--space-3); align-items: flex-start; }
+    .ri-tgadm__row .ri-field { flex: 1; min-width: 0; }
+    .ri-tgadm .ri-field__msg { display: flex; gap: var(--space-2); margin-top: var(--space-2); font-size: var(--type-body-sm); }
+    .ri-tgadm .ri-field__msg .ri-icon { width: 20px; height: 20px; color: var(--accent-alert-text); }
+
+    /* Thẻ xác nhận sau khi kiểm tra mã: viền 2 px mực như thẻ bước ở trên */
+    .ri-tgadm__card {
+      display: grid; gap: var(--space-4); margin-top: var(--space-5); padding: var(--space-5);
+      border: var(--stroke-strong) solid var(--ink); background: var(--surface);
+    }
+    .ri-tgadm__kv { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: var(--space-2) var(--space-4); align-items: baseline; margin: 0; }
+    .ri-tgadm__k { font-family: var(--font-mono); font-size: var(--type-label); font-weight: 600; letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--ink-2); }
+    .ri-tgadm__v { min-width: 0; overflow-wrap: anywhere; }
+    .ri-tgadm__id { font-family: var(--font-mono); font-size: var(--type-subtitle); font-weight: 700; letter-spacing: .02em; }
+    .ri-tgadm__note { padding: var(--space-3); border: var(--stroke-hair) solid var(--line-strong); background: var(--paper); color: var(--ink-2); font-size: var(--type-body-sm); }
+    .ri-tgadm__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); }
+
+    /* Danh sách (hàng chờ, đã đăng ký) */
+    /* align-content: start: khung danh sách cao bao nhiêu thì các dòng vẫn giữ chiều cao tự nhiên, không bị giãn */
+    .ri-tgadm__list { display: grid; align-content: start; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+    /* Danh sách dài thì cuộn trong khung, không kéo dài cả khu. Khổ hẹp (1 cột): cao tối đa 440 px */
+    .ri-tgadm__scroll { max-height: 440px; overflow-y: auto; padding-right: var(--space-1); }
+    .ri-tgadm__sec--fill { display: flex; flex-direction: column; }
+    .ri-tgadm__sec--fill > .ri-tgadm__scroll, .ri-tgadm__sec--fill > .ri-tgadm__empty { min-height: 0; }
+    .ri-tgadm__item {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3) var(--space-4);
+      padding: var(--space-4); border: var(--stroke-hair) solid var(--line); background: var(--surface);
+    }
+    .ri-tgadm__who { min-width: 0; display: grid; gap: 2px; }
+    .ri-tgadm__name { font-weight: 600; overflow-wrap: anywhere; }
+    .ri-tgadm__sub { color: var(--ink-2); font-size: var(--type-body-sm); overflow-wrap: anywhere; }
+    .ri-tgadm__mono { font-family: var(--font-mono); }
+    .ri-tgadm__ops { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: var(--space-2); }
+    .ri-tgadm__side { display: grid; justify-items: end; align-content: start; gap: var(--space-3); }
+    .ri-tgadm__time { grid-column: 1 / -1; display: grid; gap: var(--space-2); }
+    .ri-tgadm__timetext { display: flex; align-items: center; gap: var(--space-2); font-family: var(--font-mono); font-size: var(--type-label-lg); }
+    .ri-tgadm__bar { height: 4px; background: var(--track); }
+    .ri-tgadm__bar > i { display: block; height: 100%; width: 0; background: var(--ink); }
+    .ri-tgadm__item.is-soon .ri-tgadm__timetext { color: var(--accent-warn-text); }
+    .ri-tgadm__item.is-soon .ri-tgadm__bar > i { background: var(--accent-warn); }
+    .ri-tgadm__confirm { grid-column: 1 / -1; }
+    .ri-tgadm__empty { padding: var(--space-5); border: var(--stroke-hair) dashed var(--line-strong); color: var(--ink-2); font-size: var(--type-body-sm); }
+
+    /* Trạng thái cả khu: đang tải, khoá, lỗi */
+    .ri-tgadm__state { display: grid; gap: var(--space-3); justify-items: start; padding: var(--space-4) 0; }
+    .ri-tgadm__state .ri-cells { color: var(--ink-2); }
+    .ri-tgadm__state .ri-cells > i { width: 10px; height: 20px; }
+    .ri-tgadm__state p { max-width: 60ch; color: var(--ink-2); }
+    .ri-tgadm__state strong { color: var(--ink); }
+    .ri-tg__manage.ri-dashed { border-style: dashed; }
+
+    @media (max-width: 1279.98px) { .ri-tgadm { grid-template-columns: minmax(0, 1fr); } }
+
+    /* Desktop (≥ 1280): hai cột CAO BẰNG NHAU, cố định --tgadm-h.
+       Cột trái: form (cao theo nội dung) + hàng chờ (chiếm phần còn lại, cuộn trong khung).
+       Cột phải: danh sách đã đăng ký chiếm hết chiều cao, cuộn trong khung.
+       740 px đủ chứa form + thẻ xác nhận (khoảng 727 px); tên quá dài làm thẻ cao hơn thì cột trái tự cuộn. */
+    @media (min-width: 1280px) {
+      .ri-tgadm { --tgadm-h: 740px; height: var(--tgadm-h); align-items: stretch; }
+      .ri-tgadm__col { height: 100%; grid-template-rows: auto minmax(0, 1fr); overflow-y: auto; }
+      .ri-tgadm__col > .ri-tgadm__sec:only-child { align-self: start; }
+      .ri-tgadm > .ri-tgadm__sec { height: 100%; }
+      .ri-tgadm__sec--fill { min-height: 0; }
+      .ri-tgadm__sec--fill > .ri-tgadm__scroll { flex: 1 1 auto; max-height: none; }
+    }
+    @media (max-width: 767.98px) {
+      .ri-tgadm__sec { padding: var(--space-4); }
+      .ri-btn--sm { height: var(--touch-min); }
+      .ri-tgadm__row .ri-btn { padding: 0 var(--space-4); }
+      .ri-tgadm__item { grid-template-columns: minmax(0, 1fr); }
+      .ri-tgadm__ops, .ri-tgadm__side { justify-content: flex-start; justify-items: start; }
+      .ri-tgadm__ops .ri-btn, .ri-tgadm__btns .ri-btn { flex: 1; }
+      .ri-tgadm__btns { display: flex; width: 100%; gap: var(--space-2); }
+      .ri-tgadm__kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+      .ri-tgadm__k { margin-top: var(--space-2); }
+      .ri-tgadm__actions .ri-btn { flex: 1; }
+    }
+    .ri-tgadm__btns { display: flex; gap: var(--space-2); }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<!-- Biểu tượng Lucide v0.460.0 (ISC, xem LICENSE). Nét và màu đặt ở phần tử <svg class="ri-icon"> khi dùng. -->
+<symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+<symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+<symbol id="i-chart-line" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></symbol>
+<symbol id="i-droplet" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></symbol>
+<symbol id="i-ellipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+<symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+<symbol id="i-lightbulb" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></symbol>
+<symbol id="i-log-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></symbol>
+<symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></symbol>
+<symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+<symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></symbol>
+<symbol id="i-thermometer" viewBox="0 0 24 24"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></symbol>
+<symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+<symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></symbol>
+<symbol id="i-wind" viewBox="0 0 24 24"><path d="M12.8 19.6A2 2 0 1 0 14 16H2"/><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2"/><path d="M9.8 4.4A2 2 0 1 1 11 8H2"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+</svg>
+  <a class="ri-skip" href="#main">Bỏ qua điều hướng, tới nội dung</a>
+
+  <div class="ri-app">
+    <!-- ============ Rail (chép tĩnh từ js/components/rail.js) ============ -->
+    <nav class="ri-rail ri-app__rail" aria-label="Điều hướng chính">
+      <a class="ri-rail__brand" href="#" aria-label="Smart Classroom · Giám sát">
+        <span class="ri-rail__mark" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span>
+        <span class="ri-rail__name">SMART CLASSROOM</span>
+        <span class="ri-rail__tagline">ROOM ENVIRONMENT MONITOR</span>
+      </a>
+      <ol class="ri-rail__list">
+        <li><a class="ri-rail__item" href="#" title="Giám sát"><span class="ri-rail__num" aria-hidden="true">01</span><svg class="ri-icon" aria-hidden="true"><use href="#i-gauge"></use></svg><span class="ri-rail__text">Giám sát</span></a></li>
+        <li><a class="ri-rail__item" href="#" title="Đèn LED"><span class="ri-rail__num" aria-hidden="true">02</span><svg class="ri-icon" aria-hidden="true"><use href="#i-lightbulb"></use></svg><span class="ri-rail__text">Đèn LED</span></a></li>
+        <li><a class="ri-rail__item" href="#" title="Lịch sử"><span class="ri-rail__num" aria-hidden="true">03</span><svg class="ri-icon" aria-hidden="true"><use href="#i-chart-line"></use></svg><span class="ri-rail__text">Lịch sử</span></a></li>
+        <li><a class="ri-rail__item" href="#" title="Telegram" aria-current="page"><span class="ri-rail__num" aria-hidden="true">04</span><svg class="ri-icon" aria-hidden="true"><use href="#i-send"></use></svg><span class="ri-rail__text">Telegram</span></a></li>
+        <li><a class="ri-rail__item" href="#" title="Thiết bị"><span class="ri-rail__num" aria-hidden="true">05</span><svg class="ri-icon" aria-hidden="true"><use href="#i-box"></use></svg><span class="ri-rail__text">Thiết bị</span></a></li>
+      </ol>
+      <div class="ri-rail__foot">
+        <a class="ri-rail__account" href="#" title="Tài khoản &amp; phiên">
+          <svg class="ri-icon" aria-hidden="true"><use href="#i-user"></use></svg>
+          <span class="ri-rail__who"><span class="ri-rail__user" data-user>giangvien01</span><span class="ri-rail__sub">Tài khoản &amp; phiên</span></span>
+        </a>
+        <a class="ri-rail__logout" href="#" title="Đăng xuất"><svg class="ri-icon" aria-hidden="true"><use href="#i-log-out"></use></svg><span class="ri-rail__logout-text">Đăng xuất</span></a>
+      </div>
+    </nav>
+
+    <div class="ri-app__main">
+      <!-- ============ Thanh trạng thái (trạng thái TRỰC TUYẾN) ============ -->
+      <header class="ri-statusbar ri-statusbar--online" data-status="online">
+        <div class="ri-statusbar__state" role="status" aria-live="polite" aria-atomic="true">
+          <span><span class="ri-cells" aria-hidden="true"><i style="--i:0" class="is-on"></i><i style="--i:1" class="is-on"></i><i style="--i:2" class="is-on"></i><i style="--i:3" class="is-on"></i><i style="--i:4" class="is-on"></i><i style="--i:5" class="is-on"></i><i style="--i:6" class="is-on"></i><i style="--i:7" class="is-on"></i></span></span>
+          <span class="ri-statusbar__label">TRỰC TUYẾN</span>
+          <span class="ri-statusbar__pulse" aria-hidden="true"></span>
+        </div>
+        <p class="ri-statusbar__detail" aria-hidden="true">Cập nhật 12 giây trước</p>
+        <div class="ri-statusbar__end">
+          <span class="ri-statusbar__chip" title="Đang chạy dữ liệu giả lập, không phải số đo thật của phòng học">GIẢ LẬP</span>
+          <span class="ri-statusbar__clock" aria-hidden="true"><span data-clock>—</span> <span class="ri-statusbar__tz">UTC+7</span></span>
+          <a class="ri-statusbar__account" href="#"><svg class="ri-icon" aria-hidden="true"><use href="#i-user"></use></svg><span data-user>giangvien01</span></a>
+        </div>
+      </header>
+
+      <main class="ri-page" id="main" tabindex="-1">
+        <div class="ri-page__inner" id="page">
+          <header class="ri-page__head">
+            <h1 class="ri-page__title" tabindex="-1">Telegram</h1>
+            <p class="ri-page__subtitle"><span class="is-long">Nhận cảnh báo độ ẩm và hỏi nhanh thiết bị qua bot Telegram.</span><span class="is-short">Nhận cảnh báo độ ẩm và hỏi nhanh thiết bị qua bot.</span></p>
+          </header>
+
+          <div class="ri-tg">
+            <!-- ---------- 3 bước (nội dung bước 2–3 và ghi chú đã đổi theo luồng duyệt) ---------- -->
+            <section class="ri-panel ri-tg__link" aria-labelledby="tg-link">
+              <div class="ri-panel__head">
+                <h2 class="ri-panel__title" id="tg-link">LIÊN KẾT · 3 BƯỚC</h2>
+                <span class="ri-panel__meta">bot của phòng học</span>
+              </div>
+              <ol class="ri-tg__steps">
+                <li class="ri-tgstep">
+                  <h3 class="ri-tgstep__title"><span class="ri-tgstep__num" aria-hidden="true">1</span>Mở bot</h3>
+                  <p class="ri-tgstep__text">Tìm <code class="ri-tgstep__inline">@SmartClassroom16Bot</code> trong Telegram.</p>
+                  <a class="ri-btn ri-btn--sm ri-tgstep__btn" href="#">Mở Telegram</a>
+                </li>
+                <li class="ri-tgstep">
+                  <h3 class="ri-tgstep__title"><span class="ri-tgstep__num" aria-hidden="true">2</span>Gửi /start</h3>
+                  <p class="ri-tgstep__text">Gõ <code class="ri-tgstep__inline">/start</code>. Bot trả mã chat ID và giữ yêu cầu 30 phút:</p>
+                  <p class="ri-tgstep__reply">Mã chat ID của bạn: 482916037</p>
+                </li>
+                <li class="ri-tgstep">
+                  <h3 class="ri-tgstep__title"><span class="ri-tgstep__num" aria-hidden="true">3</span>Chờ được duyệt</h3>
+                  <p class="ri-tgstep__text">Đưa mã cho quản trị viên. Được duyệt, bot nhắn:</p>
+                  <p class="ri-tgstep__reply">Đã đăng ký nhận cảnh báo độ ẩm thành công.</p>
+                </li>
+              </ol>
+            </section>
+
+            <!-- ---------- Quy tắc cảnh báo (giữ nguyên) ---------- -->
+            <section class="ri-panel ri-tg__rules" aria-labelledby="tg-rules">
+              <div class="ri-panel__head">
+                <h2 class="ri-panel__title" id="tg-rules">QUY TẮC CẢNH BÁO</h2>
+                <span class="ri-panel__meta"><span class="is-long">chỉ áp dụng cho độ ẩm</span><span class="is-short">độ ẩm</span></span>
+              </div>
+              <div class="ri-tgrules">
+              <div class="ri-tgrules__col">
+              <p class="ri-tg__rule"><span class="is-long">Bot gửi cảnh báo khi độ ẩm dưới 30 % hoặc trên 85 %.</span><span class="is-short">Cảnh báo khi độ ẩm &lt; 30 % hoặc &gt; 85 %.</span></p>
+              <div class="ri-tgscale" role="img" aria-label="Thang độ ẩm 0–100 %: cảnh báo dưới 30 % và trên 85 %. Hiện tại: 64,5 %.">
+                <div class="ri-tgscale__tags" aria-hidden="true">
+                  <span class="ri-tgscale__tag is-alert"><span class="is-long">QUÁ KHÔ · CẢNH BÁO</span><span class="is-short">&lt; 30 % BÁO</span></span>
+                  <span class="ri-tgscale__tag ri-tgscale__tag--mid" style="--x:30%">KHÔNG BÁO</span>
+                  <span class="ri-tgscale__tag ri-tgscale__tag--end is-alert"><span class="is-long">QUÁ ẨM · CẢNH BÁO</span><span class="is-short">&gt; 85 % BÁO</span></span>
+                </div>
+                <div class="ri-tgscale__bar" aria-hidden="true">
+                  <span class="ri-tgscale__zone ri-zone--out ri-zone--edge" style="left:0;width:30%"></span>
+                  <span class="ri-tgscale__zone ri-zone--out ri-zone--edge" style="left:85%;width:15%"></span>
+                  <i class="ri-tgscale__tick" style="--x:0%"></i>
+                  <i class="ri-tgscale__tick is-alert" style="--x:30%"></i>
+                  <i class="ri-tgscale__tick is-alert" style="--x:85%"></i>
+                  <i class="ri-tgscale__tick" style="--x:100%"></i>
+                  <i class="ri-tgscale__now" style="--x:64.5%"></i>
+                </div>
+                <div class="ri-tgscale__nums" aria-hidden="true">
+                  <span class="ri-tgscale__num" style="--x:0%">0 %</span>
+                  <span class="ri-tgscale__num is-alert" style="--x:30%">30 %</span>
+                  <span class="ri-tgscale__num is-alert" style="--x:85%">85 %</span>
+                  <span class="ri-tgscale__num is-end" style="--x:100%">100 %</span>
+                </div>
+                <p class="ri-tgscale__nowlabel" style="--x:64.5%" aria-hidden="true">hiện tại 64,5 %</p>
+              </div>
+              </div>
+              <div class="ri-tgrules__col">
+              <p class="ri-tg__cooldown"><span class="is-long">Sau mỗi lần cảnh báo, hệ thống nghỉ 30 phút rồi mới báo lại, để không gửi tin liên tục.</span><span class="is-short">Sau mỗi lần cảnh báo, hệ thống nghỉ 30 phút rồi mới báo lại.</span></p>
+              <div class="ri-cool" aria-hidden="true">
+                <div class="ri-cool__labels"><span style="--x:18%">Cảnh báo</span><span style="--x:72%">Được báo lại</span></div>
+                <div class="ri-cool__line"><span class="ri-cool__gap ri-hatch"></span><i style="--x:18%"></i><i style="--x:72%"></i></div>
+                <p class="ri-cool__cap"><span class="is-long">nghỉ 30 phút · không gửi lặp</span><span class="is-short">nghỉ 30 phút</span></p>
+              </div>
+              <p class="ri-tg__foot">Nhiệt độ và CO₂ không có cảnh báo.</p>
+              </div>
+              </div>
+            </section>
+
+            <!-- ---------- Hỏi nhanh bot (giữ nguyên) ---------- -->
+            <section class="ri-panel ri-tg__ask" aria-labelledby="tg-ask">
+              <div class="ri-panel__head">
+                <h2 class="ri-panel__title" id="tg-ask">HỎI NHANH BOT</h2>
+                <span class="ri-panel__meta"><span class="is-long">gõ lệnh trong Telegram · </span>minh họa</span>
+              </div>
+              <div class="ri-tgq" id="ask"></div>
+            </section>
+
+            <!-- ---------- KHU MỚI: quản lý người nhận (nằm dưới quy tắc và hỏi nhanh) ---------- -->
+            <section class="ri-panel ri-tg__manage" id="manage" aria-labelledby="tg-manage"></section>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- ============ Tab bar mobile ============ -->
+    <nav class="ri-tabbar ri-app__tabbar" aria-label="Điều hướng chính">
+      <ul class="ri-tabbar__list">
+        <li><a class="ri-tabbar__item" href="#"><svg class="ri-icon" aria-hidden="true"><use href="#i-gauge"></use></svg><span>Giám sát</span></a></li>
+        <li><a class="ri-tabbar__item" href="#"><svg class="ri-icon" aria-hidden="true"><use href="#i-lightbulb"></use></svg><span>Đèn LED</span></a></li>
+        <li><a class="ri-tabbar__item" href="#"><svg class="ri-icon" aria-hidden="true"><use href="#i-chart-line"></use></svg><span>Lịch sử</span></a></li>
+        <li><a class="ri-tabbar__item" href="#" aria-current="page"><svg class="ri-icon" aria-hidden="true"><use href="#i-send"></use></svg><span>Telegram</span></a></li>
+        <li><button class="ri-tabbar__item" type="button"><svg class="ri-icon" aria-hidden="true"><use href="#i-ellipsis"></use></svg><span>Thêm</span></button></li>
+      </ul>
+    </nav>
+  </div>
+
+  <div class="ri-toasts" id="toasts"></div>
+
+  <script>
+  (function () {
+    'use strict';
+
+    /* ---------- Hằng số (thật sự sẽ lấy từ contract/system.json → telegram) ---------- */
+    var LIMIT = { pendingMax: 25, pendingMin: 30, subMax: 20 };
+    var MIN = 60000;
+
+    /* ---------- Tiện ích ---------- */
+    var $ = function (s, r) { return (r || document).querySelector(s); };
+    var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+    var ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    // Mọi tên/username đến từ người dùng Telegram: luôn qua esc() trước khi đưa vào HTML.
+    function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ESC[c]; }); }
+    function icon(name, cls) {
+      return '<svg class="ri-icon' + (cls ? ' ' + cls : '') + '" aria-hidden="true" focusable="false"><use href="#i-' + name + '"></use></svg>';
+    }
+    function cells() {
+      var s = '';
+      for (var i = 0; i < 8; i++) s += '<i style="--i:' + i + '"></i>';
+      return '<span class="ri-cells ri-cells--sweep" aria-hidden="true">' + s + '</span>';
+    }
+    var TZ = 'Asia/Ho_Chi_Minh';
+    function parts(ms) {
+      var o = {};
+      new Intl.DateTimeFormat('vi-VN', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+        .formatToParts(new Date(ms)).forEach(function (p) { o[p.type] = p.value; });
+      return o;
+    }
+    function hhmm(ms) { var p = parts(ms); return p.hour + ':' + p.minute; }
+    function ddmm(ms) { var p = parts(ms); return p.day + '/' + p.month; }
+    function when(ms) {
+      var a = parts(ms), b = parts(Date.now());
+      return (a.day === b.day && a.month === b.month) ? hhmm(ms) + ' hôm nay' : hhmm(ms) + ' ngày ' + ddmm(ms);
+    }
+
+    /* ---------- Dữ liệu giả ---------- */
+    var SCENARIOS = [
+      ['normal', 'Bình thường'], ['empty', 'Trống'], ['full', 'Hàng chờ đầy'],
+      ['loading', 'Đang tải'], ['error', 'Lỗi tải'], ['off', 'Bot tắt'], ['guest', 'Không phải admin']
+    ];
+    // Hàng "Giả lập người gửi /start" lần lượt lấy từng người trong danh sách này
+    var POOL = [
+      { id: '628417395', name: 'Phạm Minh Đức', username: 'ducpm' },
+      { id: '551039284', name: 'Giảng viên <b>THẬT</b>', username: 'giangvien_that' },   // tên chứa HTML: phải hiện nguyên văn
+      { id: '333444555', name: 'Mai Anh', username: 'maianh', blocked: true },            // đã chặn bot: duyệt xong bot không nhắn được
+      { id: '204871563', name: 'Võ Thanh Hà', username: null },
+      { id: '119203847', name: 'Đỗ Quang Vinh', username: 'vinhdq' },
+      { id: '872610493', name: 'Ngô Thu Trang', username: 'trangngo' }
+    ];
+    var poolIdx = 0;
+
+    function T(ms) { return Date.now() + ms; }
+    function seed(scn) {
+      var now = Date.now(), pending = [], subs = [];
+      if (scn === 'normal' || scn === 'off') {
+        pending = [
+          { id: '482916037', name: 'Nguyễn Văn An', username: 'vanan_21', requestedAt: now - 9 * MIN, expiresAt: now + 21 * MIN + 4000 },
+          { id: '390284715', name: 'Lê Hoàng Cường', username: null, requestedAt: now - 26 * MIN, expiresAt: now + 4 * MIN + 12000 }
+        ];
+        subs = [
+          { id: '912345678', label: 'Cô Lan · GV chủ nhiệm', name: 'Nguyễn Thị Lan', username: 'colan', status: 'active', since: now - 9 * 86400000, lastAlertAt: now - 70 * MIN },
+          { id: '834512907', label: 'SV Hoàng Nam · 21CNTT1', name: 'Hoàng Nam', username: 'nam.hoang', status: 'active', since: now - 3 * 86400000, lastAlertAt: null },
+          { id: '760192834', label: '', name: 'Đặng Quốc Huy', username: 'huydq', status: 'paused', since: now - 12 * 86400000, lastAlertAt: now - 5 * 86400000 },
+          { id: '645028173', label: 'Tổ kỹ thuật', name: 'Bùi Văn Kiên', username: null, status: 'active', since: now - 20 * 86400000, lastAlertAt: now - 30 * 3600000 }
+        ];
+      } else if (scn === 'full') {
+        var fn = ['Nguyễn', 'Trần', 'Lê', 'Phạm', 'Hoàng', 'Vũ', 'Đặng', 'Bùi'];
+        var mn = ['Văn', 'Thị', 'Minh', 'Quốc', 'Thu', 'Hữu'];
+        var ln = ['An', 'Bình', 'Châu', 'Dũng', 'Giang', 'Hải', 'Khoa', 'Linh', 'Mạnh', 'Nhi', 'Oanh', 'Phúc', 'Quân'];
+        for (var i = 0; i < LIMIT.pendingMax; i++) {
+          pending.push({
+            id: String(500000000 + i * 7919117), name: fn[i % fn.length] + ' ' + mn[i % mn.length] + ' ' + ln[i % ln.length],
+            username: i % 3 === 0 ? null : 'user_' + (100 + i), requestedAt: now - (3 + i) * MIN, expiresAt: now + (27 - i) * MIN + 1000
+          });
+        }
+        subs = seed('normal').subs;
+      }
+      return { pending: pending, subs: subs };
+    }
+
+    /* ---------- Trạng thái ---------- */
+    var S = { scenario: 'normal', pending: [], subs: [], idValue: '', labelValue: '', preview: null, error: null, confirm: null, focus: null };
+    var ERR = {
+      format: 'Mã chat ID chỉ gồm chữ số (tối đa 20 ký tự).',
+      none: 'Không có yêu cầu đang chờ cho mã này. Yêu cầu có thể đã hết hạn sau 30 phút: nhờ người dùng gửi lại /start.',
+      dup: 'Mã này đã đăng ký rồi (đang nhận hoặc tạm dừng).',
+      cap: 'Đã đủ ' + LIMIT.subMax + ' người nhận. Xoá bớt một người trước khi duyệt thêm.'
+    };
+
+    function load(scn) {
+      var d = seed(scn);
+      S.scenario = scn; S.pending = d.pending; S.subs = d.subs;
+      S.idValue = ''; S.labelValue = ''; S.preview = null; S.error = null; S.confirm = null; S.focus = null;
+      render();
+    }
+
+    /* ---------- Toast (cùng cấu trúc js/components/toast.js) ---------- */
+    function toast(kind, title, body, ms) {
+      var host = $('#toasts');
+      var el = document.createElement('div');
+      el.className = 'ri-toast ri-toast--' + kind;
+      el.setAttribute('role', kind === 'failed' ? 'alert' : 'status');
+      el.innerHTML = icon(kind === 'failed' ? 'triangle-alert' : kind === 'sent' ? 'send' : 'clock') +
+        '<p class="ri-toast__title">' + esc(title) + '</p>' + (body ? '<p class="ri-toast__body">' + esc(body) + '</p>' : '') +
+        '<button class="ri-toast__close" type="button" aria-label="Đóng thông báo">' + icon('x', 'ri-icon--sm') + '</button>';
+      $('.ri-toast__close', el).addEventListener('click', function () { el.remove(); });
+      host.appendChild(el);
+      setTimeout(function () { el.remove(); }, ms || 6500);
+    }
+
+    /* ---------- Dựng giao diện ---------- */
+    function head(meta) {
+      return '<div class="ri-panel__head"><h2 class="ri-panel__title" id="tg-manage">NGƯỜI NHẬN CẢNH BÁO</h2>' +
+        '<span class="ri-panel__meta">' + esc(meta) + '</span></div>';
+    }
+
+    function formSec(off) {
+      var e = S.error;
+      var p = S.preview ? S.pending.filter(function (x) { return x.id === S.preview; })[0] : null;
+      var dis = off ? ' disabled' : '';
+      return '<section class="ri-tgadm__sec" aria-labelledby="tgadm-add">' +
+        '<div class="ri-tgadm__head"><h3 class="ri-label" id="tgadm-add">THÊM NGƯỜI NHẬN</h3><span class="ri-meta">giữ yêu cầu ' + LIMIT.pendingMin + ' phút</span></div>' +
+        '<p class="ri-tgadm__hint">Nhập mã chat ID mà người dùng nhận từ bot sau khi gửi /start. Người đó chỉ được thêm khi yêu cầu còn hạn.</p>' +
+        '<form data-form novalidate>' +
+          '<label class="ri-label ri-tgadm__lab" for="tgadm-id">MÃ CHAT ID</label>' +
+          '<div class="ri-tgadm__row">' +
+            '<div class="ri-field' + (e ? ' ri-field--error' : '') + '">' +
+              '<input id="tgadm-id" name="id" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="20" placeholder="Ví dụ 482916037" value="' + esc(S.idValue) + '"' +
+                (e ? ' aria-invalid="true" aria-describedby="tgadm-err"' : '') + dis + '>' +
+              (e ? icon('triangle-alert', 'ri-field__icon') : '') +
+            '</div>' +
+            '<button class="ri-btn ri-btn--primary" type="submit"' + dis + '>Kiểm tra</button>' +
+          '</div>' +
+          (e ? '<p class="ri-field__msg" id="tgadm-err" role="alert">' + icon('triangle-alert') + '<span>' + esc(ERR[e]) + '</span></p>' : '') +
+        '</form>' +
+        (p ? card(p) : '') +
+      '</section>';
+    }
+
+    function card(p) {
+      return '<div class="ri-tgadm__card" role="group" aria-labelledby="tgadm-card-h">' +
+        '<h4 class="ri-label" id="tgadm-card-h">XÁC NHẬN NGƯỜI NHẬN</h4>' +
+        '<dl class="ri-tgadm__kv">' +
+          '<dt class="ri-tgadm__k">Mã chat ID</dt><dd class="ri-tgadm__v ri-tgadm__id">' + esc(p.id) + '</dd>' +
+          '<dt class="ri-tgadm__k">Tên Telegram</dt><dd class="ri-tgadm__v">' + esc(p.name) + '</dd>' +
+          '<dt class="ri-tgadm__k">Username</dt><dd class="ri-tgadm__v">' + (p.username ? '@' + esc(p.username) : '—') + '</dd>' +
+          '<dt class="ri-tgadm__k">Yêu cầu</dt><dd class="ri-tgadm__v">gửi /start lúc ' + hhmm(p.requestedAt) + ' · <span data-exp="' + esc(p.id) + '"></span></dd>' +
+        '</dl>' +
+        '<div><label class="ri-label ri-tgadm__lab" for="tgadm-label">GHI CHÚ CỦA BẠN · KHÔNG BẮT BUỘC</label>' +
+          '<div class="ri-field"><input id="tgadm-label" maxlength="60" autocomplete="off" placeholder="Ví dụ: SV Nguyễn Văn An · 21CNTT1" value="' + esc(S.labelValue) + '"></div></div>' +
+        '<p class="ri-tgadm__note">Tên và username do người dùng tự đặt nên có thể giả. Mã chat ID do Telegram cấp mới đáng tin: hãy đối chiếu với người đang đứng trước mặt.</p>' +
+        '<div class="ri-tgadm__actions">' +
+          '<button class="ri-btn ri-btn--primary" type="button" data-act="approve">' + icon('check', 'ri-icon--sm') + 'Duyệt</button>' +
+          '<button class="ri-btn" type="button" data-act="reject" data-id="' + esc(p.id) + '">Từ chối</button>' +
+          '<button class="ri-link" type="button" data-act="cancel">Huỷ</button>' +
+        '</div>' +
+      '</div>';
+    }
+
+    function pendingSec(off) {
+      var n = S.pending.length, dis = off ? ' disabled' : '';
+      var body;
+      if (!n) {
+        body = '<p class="ri-tgadm__empty">Chưa có ai chờ duyệt. Người dùng gửi /start cho bot để vào hàng chờ.</p>';
+      } else {
+        body = '<ul class="ri-tgadm__list ri-tgadm__scroll" tabindex="0" aria-label="Danh sách chờ duyệt, cuộn để xem thêm">' +
+          S.pending.map(function (p) {
+            return '<li class="ri-tgadm__item">' +
+              '<div class="ri-tgadm__who"><p class="ri-tgadm__name">' + esc(p.name) + '</p>' +
+                '<p class="ri-tgadm__sub"><span class="ri-tgadm__mono">' + esc(p.id) + '</span>' + (p.username ? ' · @' + esc(p.username) : '') + '</p></div>' +
+              '<div class="ri-tgadm__ops">' +
+                '<button class="ri-btn ri-btn--sm" type="button" data-act="pick" data-id="' + esc(p.id) + '" aria-label="Chọn ' + esc(p.name) + ' để duyệt"' + dis + '>Chọn</button>' +
+                '<button class="ri-btn ri-btn--sm" type="button" data-act="reject" data-id="' + esc(p.id) + '" aria-label="Từ chối ' + esc(p.name) + '"' + dis + '>Từ chối</button>' +
+              '</div>' +
+              '<div class="ri-tgadm__time"><span class="ri-tgadm__timetext">' + icon('clock', 'ri-icon--sm') + '<span data-exp="' + esc(p.id) + '"></span></span>' +
+                '<span class="ri-tgadm__bar" aria-hidden="true"><i data-expbar="' + esc(p.id) + '"></i></span></div>' +
+            '</li>';
+          }).join('') + '</ul>';
+      }
+      var full = n >= LIMIT.pendingMax;
+      return '<section class="ri-tgadm__sec ri-tgadm__sec--fill" aria-labelledby="tgadm-wait">' +
+        '<div class="ri-tgadm__head"><h3 class="ri-label" id="tgadm-wait">HÀNG CHỜ DUYỆT</h3><span class="ri-meta">' + n + ' / ' + LIMIT.pendingMax + '</span></div>' +
+        (full ? '<div class="ri-banner ri-banner--warning" role="status" style="margin-bottom:var(--space-3)">' + icon('triangle-alert') +
+          '<p>Hàng chờ đầy. Người mới gửi /start sẽ nhận “thử lại sau vài phút”. Từ chối bớt yêu cầu để giải phóng chỗ.</p></div>' : '') +
+        body + '</section>';
+    }
+
+    function subsSec(off) {
+      var n = S.subs.length, dis = off ? ' disabled' : '';
+      var body;
+      if (!n) {
+        body = '<p class="ri-tgadm__empty">Chưa có ai nhận cảnh báo. Duyệt một yêu cầu ở cột bên để thêm người nhận đầu tiên.</p>';
+      } else {
+        body = '<ul class="ri-tgadm__list ri-tgadm__scroll" tabindex="0" aria-label="Danh sách người đã đăng ký, cuộn để xem thêm">' + S.subs.map(function (s) {
+          var active = s.status === 'active';
+          var title = s.label || s.name;
+          var line = (s.label ? esc(s.name) + ' · ' : '') + (s.username ? '@' + esc(s.username) + ' · ' : '') + '<span class="ri-tgadm__mono">' + esc(s.id) + '</span>';
+          var meta = 'Đăng ký ' + ddmm(s.since) + ' · ' + (s.lastAlertAt ? 'cảnh báo gần nhất ' + when(s.lastAlertAt) : 'chưa nhận cảnh báo nào');
+          return '<li class="ri-tgadm__item">' +
+            '<div class="ri-tgadm__who"><p class="ri-tgadm__name">' + esc(title) + '</p><p class="ri-tgadm__sub">' + line + '</p><p class="ri-meta">' + esc(meta) + '</p></div>' +
+            '<div class="ri-tgadm__side">' +
+              '<span class="ri-level ' + (active ? 'ri-level--normal' : 'ri-level--watch') + '">' + (active ? 'ĐANG NHẬN' : 'TẠM DỪNG') + '</span>' +
+              '<div class="ri-tgadm__btns">' +
+                '<button class="ri-btn ri-btn--sm" type="button" data-act="toggle" data-id="' + esc(s.id) + '" aria-label="' + (active ? 'Tạm dừng ' : 'Bật lại ') + esc(title) + '"' + dis + '>' + (active ? 'Tạm dừng' : 'Bật lại') + '</button>' +
+                '<button class="ri-btn ri-btn--sm" type="button" data-act="ask-delete" data-id="' + esc(s.id) + '" aria-label="Xoá ' + esc(title) + '"' + dis + '>Xoá</button>' +
+              '</div>' +
+            '</div>' +
+            (S.confirm === s.id ?
+              '<div class="ri-tgadm__confirm ri-banner ri-banner--error" role="alertdialog" aria-label="Xác nhận xoá">' + icon('triangle-alert') +
+                '<div class="ri-banner__body"><p>Xoá hẳn <strong>' + esc(title) + '</strong>? Người này sẽ không nhận cảnh báo nữa và phải gửi /start rồi được duyệt lại.</p>' +
+                '<div class="ri-tgadm__actions"><button class="ri-btn ri-btn--primary ri-btn--sm" type="button" data-act="do-delete" data-id="' + esc(s.id) + '">Xoá hẳn</button>' +
+                '<button class="ri-link" type="button" data-act="cancel-delete">Giữ lại</button></div></div></div>' : '') +
+          '</li>';
+        }).join('') + '</ul>';
+      }
+      return '<section class="ri-tgadm__sec ri-tgadm__sec--fill" aria-labelledby="tgadm-subs">' +
+        '<div class="ri-tgadm__head"><h3 class="ri-label" id="tgadm-subs">ĐÃ ĐĂNG KÝ</h3><span class="ri-meta">' + n + ' / ' + LIMIT.subMax + ' người nhận</span></div>' + body + '</section>';
+    }
+
+    function render() {
+      var el = $('#manage'), scn = S.scenario;
+      el.classList.toggle('ri-dashed', scn === 'guest');
+      if (scn === 'guest') {
+        el.innerHTML = head('đã khoá') + '<div class="ri-tgadm__state">' + icon('user') +
+          '<p><strong>Khu quản lý chỉ dành cho quản trị viên.</strong></p>' +
+          '<p>Bạn không có quyền xem hoặc sửa danh sách người nhận. Muốn nhận cảnh báo? Làm theo 3 bước phía trên, rồi gửi mã chat ID cho quản trị viên.</p></div>';
+        return;
+      }
+      if (scn === 'loading') {
+        el.innerHTML = head('đang tải…') + '<div class="ri-tgadm__state" role="status">' + cells() + '<p>Đang tải danh sách người nhận…</p></div>';
+        return;
+      }
+      if (scn === 'error') {
+        el.innerHTML = head('lỗi') + '<div class="ri-banner ri-banner--error" role="alert">' + icon('triangle-alert') +
+          '<div class="ri-banner__body"><p>Chưa tải được danh sách người nhận: máy chủ trả lỗi 500. Số liệu và cảnh báo vẫn chạy bình thường.</p>' +
+          '<div class="ri-tgadm__actions"><button class="ri-btn ri-btn--sm" type="button" data-act="retry">' + icon('refresh-cw', 'ri-icon--sm') + 'Thử lại</button></div></div></div>';
+        return;
+      }
+      var off = scn === 'off';
+      el.innerHTML = head(S.pending.length + ' chờ · ' + S.subs.length + ' đã đăng ký') +
+        (off ? '<div class="ri-banner ri-banner--warning" role="status" style="margin-bottom:var(--space-5)">' + icon('triangle-alert') +
+          '<p>Bot Telegram chưa bật trên máy chủ (thiếu TELEGRAM_BOT_TOKEN), nên chưa nhận được yêu cầu mới và chưa nhắn được cho ai. Các thao tác đang bị khoá.</p></div>' : '') +
+        // Đang mở thẻ xác nhận: ẩn tạm hàng chờ để thẻ đủ chỗ (cột trái cố định chiều cao)
+        '<div class="ri-tgadm"><div class="ri-tgadm__col">' + formSec(off) + (S.preview && byPending(S.preview) ? '' : pendingSec(off)) + '</div>' + subsSec(off) + '</div>';
+      updateTimers();
+      if (S.focus) {
+        var f = S.focus === 'label' ? $('#tgadm-label') : $('#tgadm-id');
+        if (f) { f.focus(); if (f.select && S.focus === 'id') f.select(); }
+        S.focus = null;
+      }
+    }
+
+    /* ---------- Đồng hồ đếm ngược (chỉ sửa chữ, không dựng lại) ---------- */
+    function updateTimers() {
+      var now = Date.now();
+      $$('[data-exp]').forEach(function (el) {
+        var p = byPending(el.getAttribute('data-exp')); if (!p) return;
+        var left = Math.max(0, p.expiresAt - now), m = Math.floor(left / MIN), s = Math.floor((left % MIN) / 1000);
+        el.textContent = 'còn ' + m + ' phút ' + (s < 10 ? '0' : '') + s + ' giây' + (left < 5 * MIN ? ' · sắp hết hạn' : '');
+      });
+      $$('[data-expbar]').forEach(function (el) {
+        var p = byPending(el.getAttribute('data-expbar')); if (!p) return;
+        var left = Math.max(0, p.expiresAt - now);
+        el.style.width = Math.min(100, left / (LIMIT.pendingMin * MIN) * 100) + '%';
+        var item = el.closest('.ri-tgadm__item'); if (item) item.classList.toggle('is-soon', left < 5 * MIN);
+      });
+      var c = $('[data-clock]'); if (c) c.textContent = hhmm(now);
+    }
+    function byPending(id) { return S.pending.filter(function (x) { return x.id === id; })[0]; }
+    function bySub(id) { return S.subs.filter(function (x) { return x.id === id; })[0]; }
+    function dropPending(id) { S.pending = S.pending.filter(function (x) { return x.id !== id; }); }
+
+    function tick() {
+      var now = Date.now(), expired = S.pending.filter(function (p) { return p.expiresAt <= now; });
+      if (S.scenario !== 'normal' && S.scenario !== 'full' && S.scenario !== 'empty') expired = [];
+      if (expired.length) {
+        expired.forEach(function (p) {
+          dropPending(p.id);
+          if (S.preview === p.id) { S.preview = null; S.error = 'none'; }
+          toast('info', 'Yêu cầu hết hạn · ' + p.name, 'Bot đã nhắn người dùng gửi lại /start.');
+        });
+        render();
+      } else { updateTimers(); }
+    }
+
+    /* ---------- Thao tác ---------- */
+    function approve() {
+      var p = byPending(S.preview); if (!p) return;
+      if (S.subs.length >= LIMIT.subMax) { S.error = 'cap'; S.preview = null; render(); return; }
+      var label = S.labelValue.trim().slice(0, 60);
+      dropPending(p.id);
+      S.subs.unshift({ id: p.id, label: label, name: p.name, username: p.username, status: 'active', since: Date.now(), lastAlertAt: null });
+      var blocked = POOL.some(function (x) { return x.id === p.id && x.blocked; });
+      S.preview = null; S.idValue = ''; S.labelValue = ''; S.error = null;
+      if (blocked) toast('failed', 'Đã duyệt nhưng chưa nhắn được · ' + p.name, 'Người này đã chặn bot hoặc không còn tồn tại. Họ vẫn nằm trong danh sách đã đăng ký.', 9000);
+      else toast('sent', 'Đã duyệt · ' + p.name, 'Bot đã nhắn xác nhận cho người dùng.');
+      render();
+    }
+    function reject(id) {
+      var p = byPending(id); if (!p) return;
+      dropPending(id);
+      if (S.preview === id) { S.preview = null; S.idValue = ''; S.labelValue = ''; }
+      toast('info', 'Đã từ chối · ' + p.name, 'Bot đã báo cho người dùng biết yêu cầu bị từ chối.');
+      render();
+    }
+    function newRequest() {
+      if (['loading', 'error', 'guest', 'off'].indexOf(S.scenario) >= 0) { toast('info', 'Kịch bản này không nhận yêu cầu', 'Chọn “Bình thường” hoặc “Trống” để thử.'); return; }
+      var u = POOL[poolIdx++ % POOL.length];
+      if (byPending(u.id) || bySub(u.id)) { u = { id: String(Math.floor(100000000 + Math.random() * 899999999)), name: 'Người dùng mới', username: null }; }
+      if (S.pending.length >= LIMIT.pendingMax) { toast('info', 'Hàng chờ đầy · ' + u.name, 'Bot đã nhắn người dùng thử lại sau vài phút.'); return; }
+      S.pending.push({ id: u.id, name: u.name, username: u.username, requestedAt: Date.now(), expiresAt: Date.now() + LIMIT.pendingMin * MIN });
+      toast('info', 'Có yêu cầu mới · ' + u.name, 'Bot đã gửi mã ' + u.id + ' cho người dùng.');
+      render();
+    }
+
+    /* ---------- Sự kiện ---------- */
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest('a[href="#"]'); if (a) e.preventDefault();
+
+      var b = e.target.closest('#manage [data-act]'); if (!b) return;
+      var act = b.getAttribute('data-act'), id = b.getAttribute('data-id');
+      if (act === 'pick') { S.idValue = id; S.preview = id; S.error = null; S.focus = 'label'; render(); }
+      else if (act === 'approve') approve();
+      else if (act === 'reject') reject(id);
+      else if (act === 'cancel') { S.preview = null; S.error = null; S.focus = 'id'; render(); }
+      else if (act === 'toggle') {
+        var s = bySub(id); if (!s) return;
+        s.status = s.status === 'active' ? 'paused' : 'active';
+        toast('info', (s.status === 'paused' ? 'Đã tạm dừng · ' : 'Đã bật lại · ') + (s.label || s.name),
+          s.status === 'paused' ? 'Người này không nhận cảnh báo cho đến khi bật lại.' : 'Người này nhận cảnh báo trở lại.');
+        render();
+      }
+      else if (act === 'ask-delete') { S.confirm = id; render(); }
+      else if (act === 'cancel-delete') { S.confirm = null; render(); }
+      else if (act === 'do-delete') {
+        var d = bySub(id); S.subs = S.subs.filter(function (x) { return x.id !== id; }); S.confirm = null;
+        toast('info', 'Đã xoá hẳn · ' + (d ? (d.label || d.name) : id), 'Muốn nhận lại, người này phải gửi /start và được duyệt.');
+        render();
+      }
+      else if (act === 'retry') load('normal');
+    });
+
+    document.addEventListener('submit', function (e) {
+      var f = e.target.closest('[data-form]'); if (!f) return;
+      e.preventDefault();
+      var v = S.idValue.trim();
+      S.preview = null; S.labelValue = '';
+      if (!/^\d{1,20}$/.test(v)) S.error = 'format';
+      else if (bySub(v)) S.error = 'dup';
+      else if (byPending(v)) { S.error = null; S.preview = v; S.focus = 'label'; }
+      else S.error = 'none';
+      if (S.error) S.focus = 'id';
+      render();
+    });
+
+    document.addEventListener('input', function (e) {
+      if (e.target.id === 'tgadm-id') S.idValue = e.target.value;
+      if (e.target.id === 'tgadm-label') S.labelValue = e.target.value;
+    });
+
+    /* ---------- LỆNH CỦA BOT: 6 khung chat Telegram ---------- */
+    // Chữ ở đây là NGUỒN THAM CHIẾU cho tin bot thật (server/src/services/telegram/messages.js sẽ gửi đúng cấu trúc này,
+    // dùng parse_mode HTML: <b> cho nhãn). Mức TỐT / CẦN CHÚ Ý / CẢNH BÁO tính theo contract/system.json → levels.
+    var LEVEL = {
+      normal: { dot: '🟢', text: 'TỐT' },
+      watch:  { dot: '🟡', text: 'CẦN CHÚ Ý' },
+      alert:  { dot: '🔴', text: 'CẢNH BÁO' }
+    };
+    function levelOf(metric, v) {
+      if (metric === 'humidity') return v < 30 ? 'alert' : v < 40 ? 'watch' : v <= 70 ? 'normal' : v <= 85 ? 'watch' : 'alert';
+      if (metric === 'temperature') return v < 16 ? 'alert' : v < 20 ? 'watch' : v <= 30 ? 'normal' : v <= 34 ? 'watch' : 'alert';
+      return v < 1000 ? 'normal' : v < 1500 ? 'watch' : 'alert';
+    }
+    var HUM_ALERT = { low: 30, high: 85 }; // quy tắc cảnh báo của bot (contract → telegram)
+    // Số liệu ví dụ để xem từng tình huống (trên trang thật lấy từ số liệu trực tiếp).
+    // dht: 'error' = DHT22 lỗi (mất độ ẩm + nhiệt độ) · mq: 'warming' = MQ-135 đang làm nóng (chưa có CO₂) — contract/examples/*
+    var ASK = {
+      normal:   { h: 64.5, t: 27.8, c: 620,  online: true,  time: '14:30' },
+      watch:    { h: 75.2, t: 31.4, c: 1180, online: true,  time: '14:30' },
+      alert:    { h: 88.4, t: 33.9, c: 1620, online: true,  time: '14:30' },
+      offline:  { h: 64.5, t: 27.8, c: 620,  online: false, time: '14:02' },
+      dhterror: { h: null, t: null, c: 620,  online: true,  time: '14:30', dht: 'error' },
+      warming:  { h: 64.5, t: 27.8, c: null, online: true,  time: '14:30', mq: 'warming' },
+      empty:    null
+    };
+    var NBSP = ' '; // số và đơn vị không bao giờ bị tách dòng
+    function vn(v, dec) { return v.toFixed(dec).replace('.', ','); }
+    function b(t) { return '<strong>' + t + '</strong>'; }
+    function nw(t) { return '<span class="ri-tgchat__nw">' + t + '</span>'; }
+    function lv(metric, v) { var l = LEVEL[levelOf(metric, v)]; return '<span aria-hidden="true">' + l.dot + '</span>' + NBSP + l.text; }
+    function humNote(h) {
+      if (h > HUM_ALERT.high) return 'Cao hơn ngưỡng ' + nw(HUM_ALERT.high + NBSP + '%');
+      if (h < HUM_ALERT.low) return 'Thấp hơn ngưỡng ' + nw(HUM_ALERT.low + NBSP + '%');
+      return levelOf('humidity', h) === 'normal' ? 'Trong ngưỡng ' + nw(HUM_ALERT.low + '–' + HUM_ALERT.high + NBSP + '%') : 'Chưa đến ngưỡng cảnh báo';
+    }
+    function tempNote(t) { // khoảng "bình thường" 20–30 °C (contract → levels.temperature, tạm thời)
+      return levelOf('temperature', t) === 'normal' ? 'Trong khoảng ' + nw('20–30' + NBSP + '°C') : (t < 20 ? 'Thấp hơn' : 'Cao hơn') + ' mức ' + nw('20–30' + NBSP + '°C');
+    }
+    function co2Note(c) { // < 1000 bình thường · 1000–1500 cần chú ý · ≥ 1500 cảnh báo (contract → levels.co2, tạm thời)
+      return c < 1000 ? 'Dưới ' + nw('1000' + NBSP + 'ppm') : c < 1500 ? 'Từ 1000 đến ' + nw('1500' + NBSP + 'ppm') : 'Từ ' + nw('1500' + NBSP + 'ppm') + ' trở lên';
+    }
+    function staleLine(time) { return '<span aria-hidden="true">⚠</span>' + NBSP + 'Dữ liệu cũ: thiết bị đang ngoại tuyến, số đo lần cuối lúc ' + esc(time); }
+    var NO_DATA = 'Chưa có số liệu từ thiết bị.';
+
+    // msgs = [{ lines: [...], note?: 'nhãn thời điểm hiện TRƯỚC tin này' }, ...]
+    function plain(msgs) { return msgs.map(function (m) { return m.lines.join(' ').replace(/<[^>]*>/g, '').replace(/[🟢🟡🔴⚠]/g, '').replace(/ /g, ' ').replace(/\s+/g, ' ').trim(); }).join(' ... '); }
+    function chat(cmd, desc, msgs) {
+      return '<section class="ri-tgq__col" aria-label="Lệnh ' + cmd + '">' +
+        '<div class="ri-tgq__head"><p class="ri-tgchat__me">' + cmd + '</p><p class="ri-tgq__desc">' + desc + '</p></div>' +
+        '<div class="ri-tgq__msgs" role="group" aria-label="Ví dụ bot trả lời: ' + esc(plain(msgs)) + '">' +
+          msgs.map(function (m) {
+            return (m.note ? '<p class="ri-tgchat__note">' + m.note + '</p>' : '') +
+              '<div class="ri-tgchat__bot' + (m.spaced ? ' ri-tgchat__bot--spaced' : '') + '">' + m.lines.map(function (l) { return '<p>' + l + '</p>'; }).join('') + '</div>';
+          }).join('') +
+        '</div></section>';
+    }
+
+    // ----- /doam · /nhietdo · /khongkhi: cùng một khuôn (nhãn + giá trị / mức + ghi chú / cập nhật) -----
+    function metricCard(cmd, desc, d, o) {
+      var lines;
+      if (!d) lines = [NO_DATA];
+      else if (o.err && o.err(d)) lines = [o.err(d)];
+      else if (o.warm && o.warm(d)) lines = o.warm(d);
+      else {
+        var v = o.value(d);
+        lines = d.online
+          ? [b(o.label) + ': ' + v, lv(o.metric, o.raw(d)) + ' · ' + o.note(o.raw(d))].concat(o.extra || [], ['Cập nhật lúc ' + nw(esc(d.time))])
+          : [b(o.label) + ' đo lần cuối: ' + nw(v + ' (' + esc(d.time) + ')'), o.note(o.raw(d)), staleLine(d.time)];
+      }
+      return chat(cmd, desc, [{ lines: lines, spaced: !!o.spaced }]);
+    }
+    function doamCard(d) {
+      return metricCard('/doam', 'Hỏi độ ẩm hiện tại', d, {
+        label: 'Độ ẩm', metric: 'humidity', raw: function (x) { return x.h; }, value: function (x) { return vn(x.h, 1) + NBSP + '%'; }, note: humNote,
+        err: function (x) { return x.dht === 'error' ? 'Cảm biến độ ẩm (DHT22) đang báo lỗi nên chưa đo được ' + nw('(' + esc(x.time) + ').') : null; }
+      });
+    }
+    function nhietdoCard(d) {
+      return metricCard('/nhietdo', 'Hỏi nhiệt độ hiện tại', d, {
+        label: 'Nhiệt độ', metric: 'temperature', raw: function (x) { return x.t; }, value: function (x) { return vn(x.t, 1) + NBSP + '°C'; }, note: tempNote,
+        err: function (x) { return x.dht === 'error' ? 'Cảm biến nhiệt độ (DHT22) đang báo lỗi nên chưa đo được ' + nw('(' + esc(x.time) + ').') : null; }
+      });
+    }
+    function khongkhiCard(d) {
+      return metricCard('/khongkhi', 'Hỏi không khí hiện tại', d, {
+        label: 'CO₂ ước lượng', metric: 'co2', raw: function (x) { return x.c; }, value: function (x) { return x.c + NBSP + 'ppm'; }, note: co2Note,
+        warm: function (x) { return x.mq === 'warming' ? [nw(b('CO₂ ước lượng') + ':') + ' cảm biến MQ-135 đang làm nóng', 'Chưa có giá trị tham khảo.'] : null; },
+        extra: ['Ước lượng từ cảm biến MQ-135, chỉ để tham khảo.'],
+        spaced: true  // mỗi dòng cách nhau một dòng trống (như /trangthai)
+      });
+    }
+
+    function trangthaiCard(d) {
+      if (!d) return chat('/trangthai', 'Hỏi tình trạng thiết bị', [{ lines: [NO_DATA, 'Thiết bị: chưa kết nối.'] }]);
+      var row = function (name, metric, v, dec, unit, bad, badText) {
+        if (bad) return nw(b(name) + ':') + ' ' + badText;
+        return nw(b(name) + ': ' + vn(v, dec) + NBSP + unit) + (d.online ? ' ' + nw('→' + NBSP + lv(metric, v)) : '');
+      };
+      var lines = [
+        'Thiết bị ' + nw(b(d.online ? 'TRỰC TUYẾN' : 'NGOẠI TUYẾN')),
+        row('Độ ẩm', 'humidity', d.h, 1, '%', d.dht === 'error', 'lỗi cảm biến'),
+        row('Nhiệt độ', 'temperature', d.t, 1, '°C', d.dht === 'error', 'lỗi cảm biến'),
+        row('CO₂ ước lượng', 'co2', d.c, 0, 'ppm', d.mq === 'warming', 'cảm biến đang làm nóng'),
+        'Cập nhật ' + nw(esc(d.time))
+      ];
+      // Ngoại tuyến: giờ "Cập nhật" đã là giờ số đo lần cuối, nên cảnh báo chỉ cần nói số liệu cũ
+      if (!d.online) lines.push('<span aria-hidden="true">⚠</span>' + NBSP + 'Dữ liệu cũ: thiết bị đang ngoại tuyến.');
+      return chat('/trangthai', 'Hỏi tình trạng thiết bị', [{ lines: lines, spaced: true }]);
+    }
+
+    // ----- /start gắn với luồng DUYỆT: bot trả mã chat ID ngay, rồi nhắn tiếp khi quản trị viên duyệt / khi hết hạn -----
+    var START = {
+      new: function () { return [
+        { lines: ['Mã chat ID của bạn: ' + b('482916037'), 'Gửi mã này cho quản trị viên trong ' + nw('30 phút') + ' để được duyệt nhận cảnh báo.'] },
+        { note: 'Sau khi được duyệt', lines: ['Tài khoản của bạn đã đăng ký nhận cảnh báo độ ẩm thành công.'] }
+      ]; },
+      registered: function () { return [{ lines: ['Bạn đã đăng ký nhận cảnh báo rồi.', 'Gửi /stop nếu muốn tạm dừng.'] }]; },
+      resumed:    function () { return [{ lines: ['Đã bật lại nhận cảnh báo độ ẩm.'] }]; },
+      expired:    function () { return [
+        { lines: ['Mã chat ID của bạn: ' + b('482916037'), 'Gửi mã này cho quản trị viên trong ' + nw('30 phút') + ' để được duyệt nhận cảnh báo.'] },
+        { note: 'Sau 30 phút chưa được duyệt', lines: ['Yêu cầu đăng ký đã hết hạn. Gửi /start để thử lại.'] }
+      ]; },
+      full:       function () { return [{ lines: ['Hàng chờ đang đầy. Hãy thử lại sau vài phút.'] }]; }
+    };
+    // /stop = TẠM DỪNG (người đó vẫn nằm trong danh sách, quản trị viên thấy nhãn TẠM DỪNG)
+    var STOP = {
+      active: function () { return [{ lines: ['Đã tạm dừng nhận cảnh báo.', 'Gửi /start để nhận lại.'] }]; },
+      none:   function () { return [{ lines: ['Bạn chưa đăng ký nhận cảnh báo.', 'Gửi /start để đăng ký.'] }]; }
+    };
+    function startCard(name) { return chat('/start', 'Đăng ký nhận cảnh báo', START[name]()); }
+    function stopCard(name) { return chat('/stop', 'Tạm dừng nhận cảnh báo', STOP[name]()); }
+
+    // Thứ tự: hàng 1 = đăng ký + tổng quan (/start /stop /trangthai) · hàng 2 = ba lệnh đo (/doam /nhietdo /khongkhi)
+    var askState = { ask: 'normal', start: 'new', stop: 'active' };
+    function renderAsk(name, start, stop) {
+      if (name) askState.ask = ASK.hasOwnProperty(name) ? name : 'normal';
+      if (start) askState.start = START.hasOwnProperty(start) ? start : 'new';
+      if (stop) askState.stop = STOP.hasOwnProperty(stop) ? stop : 'active';
+      var d = ASK[askState.ask];
+      $('#ask').innerHTML = startCard(askState.start) + stopCard(askState.stop) + trangthaiCard(d) + doamCard(d) + nhietdoCard(d) + khongkhiCard(d);
+    }
+
+    /* ---------- Khởi động ---------- */
+    // Tình huống và giao diện đọc từ phần sau dấu # của địa chỉ; đổi # là đổi tình huống ngay.
+    function fromHash() {
+      var m = /scenario=(\w+)/.exec(location.hash);
+      var th = /theme=(body|lid)/.exec(location.hash);
+      if (th) document.documentElement.setAttribute('data-theme', th[1]);
+      return m && SCENARIOS.some(function (s) { return s[0] === m[1]; }) ? m[1] : 'normal';
+    }
+    function hashParam(k, def) { var m = new RegExp('[#&]' + k + '=(\\w+)').exec(location.hash); return m ? m[1] : def; }
+    function renderAskFromHash() { renderAsk(hashParam('ask', 'normal'), hashParam('start', 'new'), hashParam('stop', 'active')); }
+    window.addEventListener('hashchange', function () { load(fromHash()); renderAskFromHash(); });
+
+    // Chỉ để thử trong Console (F12): protoDemo.newRequest(), protoDemo.fast()
+    window.protoDemo = {
+      newRequest: newRequest,
+      ask: renderAsk,   // protoDemo.ask('normal'|'watch'|'alert'|'offline'|'dhterror'|'warming'|'empty')
+      start: function (n) { renderAsk(null, n); },  // 'new'|'registered'|'resumed'|'expired'|'full'
+      stop: function (n) { renderAsk(null, null, n); },  // 'active'|'none'
+      fast: function () {
+        S.pending.forEach(function (p) { p.expiresAt -= 25 * MIN; });
+        toast('info', 'Đã tua nhanh 25 phút', 'Yêu cầu sắp hết hạn sẽ tự biến mất sau vài giây.'); tick();
+      }
+    };
+
+    load(fromHash());
+    renderAskFromHash();
+    setInterval(tick, 1000);
+  })();
+  </script>
+</body>
+</html>

@@ -39,17 +39,16 @@ test('cooldownOver: chưa từng nhận thì gửi; trong thời gian nghỉ th�
   assert.equal(cooldownOver(T0.toISOString(), at(COOLDOWN).getTime(), 30), true);
 });
 
-test('planAlert: biên ngưỡng, null, cooldown riêng từng người, người bị gỡ khỏi allowlist không nhận', () => {
+test('planAlert: biên ngưỡng, null, cooldown riêng từng người', () => {
   const subs = [
     { chatId: '1', lastAlertAt: null },
     { chatId: '2', lastAlertAt: at(-10 * MIN).toISOString() }, // vừa nhận 10 phút trước
     { chatId: '3', lastAlertAt: at(-COOLDOWN).toISOString() },
   ];
-  const opts = { limits, allowedChatIds: [], now: T0 };
+  const opts = { limits, now: T0 };
   for (const h of [30, 64.5, 85, null]) assert.equal(planAlert(reading(h), subs, opts), null, String(h));
   assert.deepEqual(planAlert(reading(29.9), subs, opts), { kind: 'low', recipients: ['1', '3'] });
   assert.deepEqual(planAlert(reading(85.1), subs, opts), { kind: 'high', recipients: ['1', '3'] });
-  assert.deepEqual(planAlert(reading(90), subs, { ...opts, allowedChatIds: ['3'] }).recipients, ['3']);
 });
 
 // ---------- Plugin ----------
@@ -168,6 +167,26 @@ test('token bị thu hồi (401) khi gửi: ngừng gửi, không báo lỗi l�
   clock.now = at(2 * COOLDOWN); await send(88);
   assert.equal(fake.count('sendMessage'), 1);
   assert.equal(logs.filter((l) => l[0] === 'error' && /401/.test(l[1])).length, 1);
+  await handle.close();
+});
+
+test('người đang tạm dừng và người chờ duyệt KHÔNG nhận cảnh báo; bật lại thì nhận', async () => {
+  const dir = path.join(root, 'paused');
+  fs.mkdirSync(dir, { recursive: true });
+  const sub = (status) => ({ status, subscribedAt: T0.toISOString(), lastAlertAt: null, label: '', name: '', username: null });
+  fs.writeFileSync(path.join(dir, 'telegram-sim-sc-01.json'), JSON.stringify({
+    v: 2, deviceId: 'sc-01', mode: 'sim', nextUpdateOffset: 0,
+    subscribers: { 111: sub('active'), 222: sub('paused') },
+    pending: { 333: { requestedAt: T0.toISOString(), expiresAt: at(30 * MIN).toISOString(), name: 'Chờ', username: null } },
+  }));
+  const { fake, handle, send, clock } = await start({ dir, subscribers: null });
+  await send(88);
+  assert.deepEqual(alerts(fake).map((m) => m.chatId), ['111']);
+
+  await handle.admin.resume('222');
+  clock.now = at(COOLDOWN);
+  await send(88);
+  assert.deepEqual(alerts(fake).map((m) => m.chatId), ['111', '111', '222']);
   await handle.close();
 });
 

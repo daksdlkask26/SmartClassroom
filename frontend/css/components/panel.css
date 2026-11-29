@@ -128,6 +128,9 @@
   box-shadow: var(--shadow-key-ink);
   transition: transform var(--motion-press) linear, box-shadow var(--motion-press) linear;
 }
+/* Nút nhỏ: trong hàng danh sách; mobile vẫn giữ vùng chạm 44 px */
+.ri-btn--sm { height: 40px; padding: 0 var(--space-4); font-size: var(--type-body-sm); }
+@media (max-width: 767.98px) { .ri-btn--sm { height: var(--touch-min); } }
 .ri-btn--primary {
   background: var(--ink);
   color: var(--paper);
@@ -190,3 +193,10 @@
   font-size: var(--type-body-sm);
   color: var(--ink-2);
 }
+
+/* ---------- Banner (viền theo tokens.css: .ri-banner--error / --warning có gạch đáy màu) ---------- */
+.ri-banner { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-4); font-size: var(--type-body-sm); }
+.ri-banner .ri-icon { margin-top: 1px; }
+.ri-banner--error .ri-icon { color: var(--accent-alert-text); }
+.ri-banner--warning .ri-icon { color: var(--accent-warn-text); }
+.ri-banner__body { display: grid; gap: var(--space-3); min-width: 0; }

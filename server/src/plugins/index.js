@@ -2,13 +2,15 @@
 // Thành viên khác chỉ cần THÊM file, không sửa file của khung (plan.md mục 3.2, 12).
 //
 // Một plugin:
-//   export async function register({ bus, state, config, log }) {
+//   export async function register({ bus, state, config, log, http }) {
 //     const off = bus.on('reading', (r) => { ... }, 'ten-plugin');
 //     return { close: async () => off() };   // không bắt buộc
 //   }
 //
 // - bus.on('reading' | 'device' | 'led:sent', fn, tên)  — dữ liệu nhận được là bản sao, sửa không ảnh hưởng ai
 // - state: chỉ đọc — latest(), device(), led(), snapshot()
+// - http: Express Router riêng của plugin, gắn tại /api/<tên plugin> (không có khi chạy không kèm HTTP, ví dụ kiểm thử).
+//   Plugin TỰ bảo vệ route của mình (ví dụ middleware/telegram-admin.js): khung không thêm đăng nhập hộ.
 // - Tắt plugin: PLUGINS_DISABLED=telegram,firestore (tên file không có .js)
 // - Plugin lỗi khi nạp chỉ bị bỏ qua và ghi log, backend vẫn chạy.
 // - QUAN TRỌNG: khi config.mode === 'sim' dữ liệu là GIẢ. Plugin ghi ra dịch vụ thật phải tách riêng,
@@ -18,10 +20,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Router } from 'express';
 
 export const PLUGINS_DIR = path.dirname(fileURLToPath(import.meta.url));
 
-export async function loadPlugins({ bus, state, config, log, dir = PLUGINS_DIR }) {
+export async function loadPlugins({ bus, state, config, log, dir = PLUGINS_DIR, mountHttp }) {
   const files = fs.readdirSync(dir)
     .filter((f) => f.endsWith('.js') && f !== 'index.js' && !f.startsWith('_'))
     .sort();
@@ -39,7 +42,9 @@ export async function loadPlugins({ bus, state, config, log, dir = PLUGINS_DIR }
     try {
       const mod = await import(pathToFileURL(path.join(dir, file)).href);
       if (typeof mod.register !== 'function') throw new Error('không xuất hàm register()');
-      const handle = await mod.register({ bus, state: readOnlyState, config, log: log.child(`plugin:${name}`) });
+      const http = mountHttp ? Router() : undefined;
+      if (http) mountHttp(name, http);
+      const handle = await mod.register({ bus, state: readOnlyState, config, log: log.child(`plugin:${name}`), http });
       loaded.push({ name, close: handle?.close });
       log.info(`Đã nạp plugin "${name}"`);
     } catch (err) {

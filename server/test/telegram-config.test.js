@@ -28,7 +28,7 @@ test('token không bao giờ lộ ra describeConfig (log) hay publicTelegram (tr
     assert.ok(!text.includes(TOKEN));
     assert.ok(!text.includes(TOKEN.split(':')[1]));
   }
-  assert.deepEqual(describeConfig(cfg).telegram, { username: 'SmartClassroom16Bot', token: '***', allowedChatIds: 'tất cả' });
+  assert.deepEqual(describeConfig(cfg).telegram, { username: 'SmartClassroom16Bot', token: '***', adminToken: null, preApprovedChatIds: 0 });
 });
 
 test('PLUGINS_DISABLED=telegram: trang web coi như bot chưa bật', () => {
@@ -48,4 +48,21 @@ test('báo lỗi rõ: token sai dạng, thiếu hoặc sai tên bot, chat ID kh�
     () => load({ TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_BOT_USERNAME: 'SmartClassroom16Bot', TELEGRAM_ALLOWED_CHAT_IDS: '111,@thanh' }),
     (e) => /TELEGRAM_ALLOWED_CHAT_IDS/.test(e.message) && !e.message.includes(TOKEN),
   );
+});
+
+test('TELEGRAM_ADMIN_TOKEN: tuỳ chọn; có thì phải đủ dài; không bao giờ lộ ra log hay trình duyệt', () => {
+  const base = { TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_BOT_USERNAME: 'SmartClassroom16Bot' };
+  assert.equal(load(base).telegram.adminToken, null);
+  const secret = 'k9Zq-example-admin-token-1234';
+  const cfg = load({ ...base, TELEGRAM_ADMIN_TOKEN: ` ${secret} ` });
+  assert.equal(cfg.telegram.adminToken, secret);
+  assert.deepEqual(describeConfig(cfg).telegram.adminToken, '***');
+  for (const out of [describeConfig(cfg), publicTelegram(cfg)]) assert.ok(!JSON.stringify(out).includes(secret));
+  assert.throws(() => load({ ...base, TELEGRAM_ADMIN_TOKEN: 'ngan' }), (e) => /TELEGRAM_ADMIN_TOKEN quá ngắn/.test(e.message) && !e.message.includes('ngan\''));
+});
+
+test('TELEGRAM_ALLOWED_CHAT_IDS là danh sách DUYỆT SẴN: để trống thì không ai được duyệt sẵn', () => {
+  const base = { TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_BOT_USERNAME: 'SmartClassroom16Bot' };
+  assert.deepEqual(load(base).telegram.allowedChatIds, []);
+  assert.equal(describeConfig(load({ ...base, TELEGRAM_ALLOWED_CHAT_IDS: '1,2' })).telegram.preApprovedChatIds, 2);
 });

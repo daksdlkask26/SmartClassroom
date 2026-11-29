@@ -43,8 +43,14 @@ export function createApp({ config, log, getMqttStatus = () => 'disconnected', s
   if (history) api.use(historyRoutes({ history }));
   if (state && publishLedCmd) api.use(ledRoutes({ config, state, publishLedCmd }));
 
+  // Route do plugin đăng ký (ví dụ /api/telegram/*). Plugin nạp SAU khi ứng dụng đã dựng xong nên router tạo sẵn ở đây,
+  // plugin gắn vào bằng app.mountPlugin(tên, router). Phải đứng trước handler 404 bên dưới. Mỗi plugin tự bảo vệ route của mình.
+  const pluginRoutes = express.Router();
+  api.use(pluginRoutes);
+
   api.use((req, res) => sendError(res, 404, 'NOT_FOUND', `Không có API ${req.method} ${req.originalUrl}`));
   app.use('/api', api);
+  app.mountPlugin = (name, router) => pluginRoutes.use(`/${name}`, router);
 
   // ---------- Giao diện ----------
   app.use(express.static(config.webRoot, { index: 'index.html', extensions: ['html'] }));

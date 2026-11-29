@@ -55,3 +55,30 @@ export function formatTime(input, { seconds = false } = {}) {
   const parts = Object.fromEntries(timeFormat(seconds).formatToParts(d).map((p) => [p.type, p.value]));
   return seconds ? `${parts.hour}:${parts.minute}:${parts.second}` : `${parts.hour}:${parts.minute}`;
 }
+
+const dateTimeParts = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+function vnParts(input) {
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return null;
+  return Object.fromEntries(dateTimeParts.formatToParts(d).map((p) => [p.type, p.value]));
+}
+
+/**
+ * "14:30" nếu cùng ngày với `now` (giờ Việt Nam), ngược lại "14:30 ngày 25/11/2026". Không hợp lệ → "—".
+ * GIỐNG server/src/services/telegram/messages.js → formatWhen (tin của bot dùng cùng hàm này).
+ */
+export function formatWhen(input, now) {
+  const p = vnParts(input);
+  if (!p) return NO_VALUE;
+  const n = vnParts(now);
+  const sameDay = n && n.day === p.day && n.month === p.month && n.year === p.year;
+  return sameDay ? `${p.hour}:${p.minute}` : `${p.hour}:${p.minute} ngày ${p.day}/${p.month}/${p.year}`;
+}
+
+/** "25/11" theo giờ Việt Nam (ngày đăng ký trong danh sách người nhận). */
+export function formatDayMonth(input) {
+  const p = vnParts(input);
+  return p ? `${p.day}/${p.month}` : NO_VALUE;
+}

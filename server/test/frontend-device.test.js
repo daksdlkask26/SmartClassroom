@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sensorRow, ledRow, portalName, scalePercent, botReplies } from '../../frontend/js/core/device-view.js';
+import { sensorRow, ledRow, portalName, scalePercent } from '../../frontend/js/core/device-view.js';
 import { STATUS } from '../../frontend/js/core/connection.js';
 import { setStrings, t } from '../../frontend/js/core/i18n.js';
 
@@ -66,17 +66,3 @@ test('Telegram: vị trí trên thang độ ẩm, kẹp 0–100 và không có s
   assert.equal(scalePercent(NaN), null);
 });
 
-test('Telegram: câu trả lời mẫu /doam, /trangthai dựng từ số liệu mới nhất', () => {
-  const r = botReplies({ latest: latest(), device: { online: true }, status: STATUS.ONLINE, config, t });
-  assert.equal(r.doam, 'Độ ẩm hiện tại: 64,5 % (14:30). Trong ngưỡng 30–85 %.');
-  assert.equal(r.trangthai, 'Thiết bị trực tuyến · cập nhật 14:30. Độ ẩm 64,5 % · Nhiệt độ 27,5 °C · CO₂ ~850 ppm (ước lượng).');
-  assert.match(botReplies({ latest: latest({ humidity: 88 }), config, t }).doam, /Cao hơn ngưỡng 85 %\.$/);
-  assert.match(botReplies({ latest: latest({ humidity: 24 }), config, t }).doam, /Thấp hơn ngưỡng 30 %\.$/);
-  assert.match(botReplies({ latest: latest(), device: { online: false }, status: STATUS.DEVICE_OFFLINE, config, t }).trangthai, /^Thiết bị ngoại tuyến/);
-});
-
-test('Telegram: chưa có số → không bịa câu trả lời', () => {
-  const r = botReplies({ latest: null, config, t });
-  assert.equal(r.doam, 'Chưa có số liệu từ thiết bị.');
-  assert.equal(botReplies({ latest: latest({ humidity: null }), config, t }).doam, 'Chưa có số liệu từ thiết bị.');
-});

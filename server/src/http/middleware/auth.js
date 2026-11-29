@@ -18,3 +18,13 @@ export function authorizeUpgrade({ config }) {
     return true;
   };
 }
+
+/**
+ * Phiên hiện tại có phải của QUẢN TRỊ VIÊN không. Dùng cho các API quản lý (hiện: /api/telegram/*, xem
+ * middleware/telegram-admin.js) khi AUTH_ENABLED=true.
+ * ID 8: đọc cookie phiên từ req.headers.cookie, trả true khi tài khoản có vai trò admin.
+ * Mặc định false (từ chối): chưa có đăng nhập thật thì không ai được coi là quản trị viên qua đường này.
+ */
+export function isAdminSession(_req) {
+  return false;
+}
