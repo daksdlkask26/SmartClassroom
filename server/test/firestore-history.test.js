@@ -78,6 +78,8 @@ test('provider: đọc đúng dạng api.history, và cache 60 giây không đ�
   fake.documents.clear(); // nếu lần hai vẫn đọc Firestore thì kết quả sẽ rỗng
   const second = await provider.query(q);
   assert.deepEqual(second, first);
+  const co2 = await provider.query({ ...q, metric: 'co2' });
+  assert.deepEqual(co2.points, [{ t: '2026-11-22T08:00:00.000Z', avg: 800, min: 800, max: 800, n: 4 }]);
   assert.equal(fake.state.attempts, before);
 
   t += 61_000; // hết hạn cache: đọc lại, giờ không còn dữ liệu
@@ -86,4 +88,27 @@ test('provider: đọc đúng dạng api.history, và cache 60 giây không đ�
 
   await provider.close();
   assert.equal(released, 1);
+});
+
+test('Firestore cắt đúng hai giờ biên và không đếm trùng khi cùng một giờ', async () => {
+  const fake = createMemoryFirestore();
+  const config = loadConfig({ env: { FIREBASE_PROJECT_ID: 'demo-smartclassroom', FIRESTORE_EMULATOR_HOST: '127.0.0.1:8085' }, contract });
+  const store = createReadingStore(fake.db, { deviceId: 'sc-01', mode: 'sim', sleep: fake.sleep });
+  const fixtures = [['08:01', 95], ['08:15', 64], ['08:20', null], ['09:00', 62], ['09:02', 68], ['10:00', 72], ['10:30', 12]];
+  for (const [seq, [time, humidity]] of fixtures.entries()) {
+    await store.saveReading({ receivedAt: `2026-11-22T${time}:00.000Z`, seq, bootId: 'edges', temperature: 27, humidity,
+      co2: 800, sensors: { dht22: 'ok', mq135: 'ok' }, levels: {}, levelsSource: 'server' });
+  }
+  const provider = create({ config, acquire: () => ({ db: fake.db, release: async () => {} }) });
+  const query = (from, to) => provider.query({ metric: 'humidity', bucket: 'hour',
+    from: new Date(`2026-11-22T${from}:00Z`), to: new Date(`2026-11-22T${to}:00Z`) });
+  try {
+    const { points } = await query('08:15', '10:30');
+    assert.deepEqual(points.map(({ avg, min, max, n }) => [avg, min, max, n]), [[64, 64, 64, 1], [65, 62, 68, 2], [72, 72, 72, 1]]);
+    const same = await query('08:16', '08:29');
+    assert.deepEqual(same.points, [{ t: '2026-11-22T08:00:00.000Z', avg: null, min: null, max: null, n: 0 }]);
+    assert.equal((await query('10:00', '10:30')).points[0].avg, 72);
+  } finally {
+    await provider.close();
+  }
 });

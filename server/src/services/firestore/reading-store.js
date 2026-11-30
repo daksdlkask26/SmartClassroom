@@ -122,5 +122,16 @@ export function createReadingStore(db, { deviceId, mode, sleep = delay }) {
         return { t: x.hourStart.toMillis(), temperature: x.temperature, humidity: x.humidity, co2: x.co2 };
       });
     },
+
+    /** Tổng hợp lại một giờ bị cắt ở biên truy vấn từ các bản ghi trong [fromMs, toMs). */
+    async readPartialHour(fromMs, toMs) {
+      const snap = await rawCol
+        .where('receivedAt', '>=', Timestamp.fromMillis(fromMs))
+        .where('receivedAt', '<', Timestamp.fromMillis(toMs))
+        .get();
+      let totals = null;
+      for (const doc of snap.docs) totals = mergeHourly(totals, doc.data());
+      return totals ? [{ t: hourStartMs(fromMs), ...totals }] : [];
+    },
   };
 }

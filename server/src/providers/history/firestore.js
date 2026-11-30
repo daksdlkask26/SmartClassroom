@@ -1,12 +1,20 @@
-// Lịch sử từ Firestore (chức năng ID 5): đọc các document tổng hợp theo giờ do plugins/firestore.js ghi.
-// Chỉ đọc vài chục document mỗi truy vấn (24 giờ = 24 document cho cả ba chỉ số), kèm cache ngắn,
-// nên trang Giám sát tự làm mới mỗi 5 phút cũng không chạm hạn mức đọc của Firestore.
-// Trả đúng dạng contract/examples/api.history.json, giống providers/history/memory.js.
+// Lịch sử từ Firestore (ID 5). Đọc tổng hợp cho các giờ trọn và bản ghi gốc cho tối đa hai giờ biên.
 import { acquireFirestore } from '../../services/firestore/client.js';
 import { collectionNames, createReadingStore } from '../../services/firestore/reading-store.js';
 import { bucketSize, bucketStart } from './memory.js';
 
 const CACHE_MS = 60_000;
+
+async function readHoursInRange(store, from, to) {
+  const hour = bucketSize('hour');
+  const firstFullHour = Math.ceil(from / hour) * hour;
+  const lastBoundary = bucketStart(to, 'hour');
+  const reads = [];
+  if (from < firstFullHour) reads.push(store.readPartialHour(from, Math.min(firstFullHour, to)));
+  if (firstFullHour < lastBoundary) reads.push(store.readHourly(firstFullHour, lastBoundary));
+  if (firstFullHour <= lastBoundary && lastBoundary < to) reads.push(store.readPartialHour(lastBoundary, to));
+  return (await Promise.all(reads)).flat();
+}
 
 /**
  * Gom các document giờ thành điểm theo giờ hoặc ngày (00:00 UTC+7). Hàm thuần, kiểm thử được.
@@ -43,23 +51,29 @@ export function create({ config, log, now = () => Date.now(), acquire = acquireF
   }
   const conn = acquire(config.firebase);
   const store = createReadingStore(conn.db, { deviceId: config.deviceId, mode: config.mode });
-  const cache = new Map(); // khóa truy vấn → { at, value }
+  const cache = new Map(); // khoá [from, to] → cùng một lần đọc cho mọi chỉ số và cách gom
   log?.info(`Đọc lịch sử từ devices/${config.deviceId}/${collectionNames(config.mode).hourly}`);
+
+  function loadHours(from, to) {
+    const key = from + '|' + to;
+    const hit = cache.get(key);
+    if (hit && now() - hit.at < CACHE_MS) return hit.result;
+    const entry = { at: now(), result: readHoursInRange(store, from, to) };
+    entry.result = entry.result.catch((error) => {
+      if (cache.get(key) === entry) cache.delete(key);
+      throw error;
+    });
+    cache.set(key, entry);
+    if (cache.size > 200) cache.delete(cache.keys().next().value);
+    return entry.result;
+  }
 
   return {
     async query({ metric, from, to, bucket }) {
-      const key = `${metric}|${bucket}|${from.toISOString()}|${to.toISOString()}`;
-      const hit = cache.get(key);
-      if (hit && now() - hit.at < CACHE_MS) return hit.value;
-
       const { unit, decimals } = config.contract.metrics[metric];
-      const hours = await store.readHourly(bucketStart(from.getTime(), bucket), to.getTime());
+      const hours = await loadHours(from.getTime(), to.getTime());
       const { start, points } = aggregateHours({ hours, metric, bucket, from, to, decimals });
-      const value = { metric, unit, bucket, from: new Date(start).toISOString(), to: to.toISOString(), points };
-
-      cache.set(key, { at: now(), value });
-      if (cache.size > 200) cache.delete(cache.keys().next().value); // giữ bộ nhớ đệm nhỏ
-      return value;
+      return { metric, unit, bucket, from: new Date(start).toISOString(), to: to.toISOString(), points };
     },
 
     async close() {

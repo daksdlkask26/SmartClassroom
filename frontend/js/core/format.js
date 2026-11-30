@@ -82,3 +82,8 @@ export function formatDayMonth(input) {
   const p = vnParts(input);
   return p ? `${p.day}/${p.month}` : NO_VALUE;
 }
+
+export function formatDate(input) {
+  const p = vnParts(input);
+  return p ? [p.day, p.month, p.year].join('/') : NO_VALUE;
+}

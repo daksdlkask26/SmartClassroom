@@ -16,6 +16,7 @@
 //   motion    prefers-reduced-motion: không còn hiệu ứng nào chạy
 //   touch     390 px: vùng bấm ≥ 44 × 44 (tính cả vùng nới bằng ::before)
 //   status    thanh trạng thái: Trực tuyến → Thiết bị ngoại tuyến (LWT) → Mất kết nối máy chủ
+//   history   bộ lọc, biểu đồ Chart.js, bàn phím, bảng và trạng thái rỗng/lỗi (stack giả lập riêng)
 //   console   không có lỗi JS / console.error ở bất kỳ bước nào (luôn bật)
 //
 // Thoát với mã 1 khi có lỗi. Chrome: đặt CHROME_PATH nếu không nằm ở chỗ mặc định.
@@ -28,7 +29,7 @@ const { parseArgs } = require('node:util');
 
 const REPO = path.resolve(__dirname, '..');
 const SERVER = path.join(REPO, 'server');
-const GROUPS = ['layout', 'contrast', 'theme', 'keys', 'motion', 'touch', 'status'];
+const GROUPS = ['layout', 'contrast', 'theme', 'keys', 'motion', 'touch', 'status', 'history'];
 const PAGES = ['/giam-sat', '/den-led', '/lich-su', '/telegram', '/thiet-bi', '/tai-khoan', '/dang-nhap'];
 const ALL_WIDTHS = [320, 390, 768, 1280, 1440, 1920];
 const THEMES = ['body', 'lid'];
@@ -52,6 +53,7 @@ const only = new Set(args.only ? args.only.split(',').map((s) => s.trim()) : GRO
 for (const g of only) if (!GROUPS.includes(g)) { console.error(`Nhóm không có: ${g}. Chọn trong: ${GROUPS.join(', ')}`); process.exit(2); }
 const WIDTHS = args.widths ? args.widths.split(',').map(Number) : ALL_WIDTHS;
 if (args.url && only.has('status')) only.delete('status'); // không điều khiển được thiết bị của backend người khác
+if (args.url) only.delete('history'); // các ca lịch sử dựa trên dữ liệu của stack giả lập riêng
 
 const WS = globalThis.WebSocket; // Node 22+ có sẵn, không mượn gói `ws` của server/
 if (!WS) { console.error('Cần Node.js 22 trở lên (có WebSocket sẵn).'); process.exit(2); }
@@ -111,7 +113,9 @@ async function startStack() {
 
 // ---------------------------------------------------------------- Chrome
 async function openChrome() {
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-verify-chrome-'));
+  const cache = path.join(REPO, '.cache');
+  fs.mkdirSync(cache, { recursive: true });
+  const profile = fs.mkdtempSync(path.join(cache, 'sc-verify-chrome-'));
   const browser = spawn(findChrome(), ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-sync', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'],
   { stdio: 'ignore', windowsHide: true });
@@ -138,7 +142,20 @@ async function openChrome() {
   await call('Page.enable'); await call('Runtime.enable');
   return {
     call, ev, errors,
-    async close() { try { sock.close(); } catch { /* */ } browser.kill(); await wait(300); fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 }); },
+    async close() {
+      const exited = browser.exitCode !== null || browser.signalCode !== null
+        ? Promise.resolve() : new Promise((resolve) => browser.once('exit', resolve));
+      if (sock.readyState === WS.OPEN) await Promise.race([call('Browser.close'), wait(1_000)]);
+      await Promise.race([exited, wait(2_000)]);
+      sock.close();
+      await stop(browser);
+      try {
+        fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+      } catch (error) {
+        if (process.platform !== 'win32' || !['EPERM', 'EBUSY'].includes(error.code)) throw error;
+        console.warn(`  Chrome còn giữ hồ sơ kiểm thử trong .cache (${error.code})`);
+      }
+    },
   };
 }
 
@@ -268,6 +285,96 @@ async function main() {
   const openView = async (v) => { if (v) { await ev(`document.querySelector('[data-tab="${v}"]')?.click()`); await wait(250); } };
 
   await call('Page.navigate', { url: base + '/giam-sat' }); await wait(500);
+
+  // ---------- history ----------
+  if (only.has('history')) {
+    section('Lịch sử: chỉ số · giờ/ngày · tùy chọn · dữ liệu rỗng và lỗi');
+    await viewport(390);
+    await go('/lich-su?chi-so=nhiet-do', 200);
+    const ready = async () => {
+      for (let i = 0; i < 50; i++) {
+        if (await ev(`document.querySelector('[data-history-results]')?.getAttribute('aria-busy') === 'false'`)) return;
+        await wait(100);
+      }
+      throw new Error('Trang Lịch sử tải quá lâu');
+    };
+    const chart = `globalThis.Chart?.getChart(document.querySelector('[data-history-chart]'))`;
+    const check = async (label, expr) => {
+      const ok = await ev(expr);
+      if (ok) pass(); else fail('history', label, 'không đạt');
+      console.log(`  ${ok ? '✓' : '✗'} ${label}`);
+    };
+    await ready();
+    await check('Liên kết Giám sát chọn Nhiệt độ và biểu đồ đường 24 mốc', `document.querySelector('[data-history-metric]').value === 'temperature' && ${chart}?.config.type === 'line' && ${chart}.data.labels.length === 24`);
+    await check('Rê chuột vào mốc trống không lấy tooltip của mốc bên cạnh', `(async () => {
+      const instance = ${chart};
+      const gap = instance?.data.datasets[0].data.indexOf(null) ?? -1;
+      if (gap < 0) return false;
+      const canvas = instance.canvas;
+      const rect = canvas.getBoundingClientRect();
+      const hover = async (i) => {
+        canvas.dispatchEvent(new MouseEvent('mousemove', {
+          bubbles: true, clientX: rect.left + instance.scales.x.getPixelForValue(i),
+          clientY: rect.top + (instance.chartArea.top + instance.chartArea.bottom) / 2,
+        }));
+        await new Promise(requestAnimationFrame);
+      };
+      await hover(gap);
+      const isEmpty = document.querySelector('[data-history-selected]').textContent.endsWith('—') && !instance.tooltip.getActiveElements().length;
+      const neighboring = instance.data.datasets[0].data.findIndex((v, i) => v !== null && i > 0);
+      await hover(neighboring);
+      return isEmpty && instance.tooltip.getActiveElements()[0]?.index === neighboring;
+    })()`);
+    await check('Phím Home chuyển thước đọc về đầu khoảng', `(() => {
+      const selected = document.querySelector('[data-history-selected]');
+      const canvas = document.querySelector('[data-history-chart]');
+      canvas.focus();
+      canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+      const before = selected.textContent;
+      canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+      return selected.textContent && selected.textContent !== before;
+    })()`);
+    await ev(`document.querySelector('[data-history-preset="7d"]').click()`);
+    await ready();
+    await check('7 ngày dùng biểu đồ cột và đánh dấu hôm nay', `${chart}?.config.type === 'bar' && ${chart}.data.labels.length === 7 && !document.querySelector('[data-history-today]').hidden`);
+    await ev(`(() => {
+      const input = document.querySelector('[data-history-metric]');
+      input.value = 'co2';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await ready();
+    await check('Đổi sang CO₂ giữ khoảng đang chọn và hiện chú thích ước lượng', `${chart}?.config.type === 'bar' && ${chart}.data.labels.length === 7 && !document.querySelector('[data-history-co2]').hidden`);
+    await ev(`document.querySelector('[data-history-preset="custom"]').click()`);
+    await ev(`(() => {
+      const form = document.querySelector('[data-history-dates]');
+      form.elements.from.value = '2020-03-01';
+      form.elements.to.value = '2020-02-29';
+      form.requestSubmit();
+    })()`);
+    await check('Khoảng đảo ngược giữ hộp thoại và báo lỗi', `document.querySelector('[data-history-dialog]').open && !document.querySelector('#history-date-error').hidden`);
+    await ev(`(() => {
+      const form = document.querySelector('[data-history-dates]');
+      form.elements.from.value = '2020-02-29';
+      form.requestSubmit();
+    })()`);
+    await ready();
+    await ev(`document.querySelector('.ri-history__table summary').click()`);
+    await check('Ngày không có dữ liệu hiện trạng thái rỗng và dấu — trong bảng', `!document.querySelector('[data-history-empty]').hidden && document.querySelector('[data-history-rows]').rows.length === 1 && document.querySelector('[data-history-rows]').rows[0].cells[1].textContent === '—'`);
+    await ev(`(() => {
+      const fetch = window.fetch;
+      window.fetch = (url, ...args) => {
+        if (!String(url).startsWith('/api/history?')) return fetch(url, ...args);
+        window.fetch = fetch;
+        return Promise.resolve(new Response('{}', { status: 503 }));
+      };
+      document.querySelector('[data-history-preset="24h"]').click();
+    })()`);
+    await ready();
+    await check('Lỗi API hiện nút Thử lại', `!document.querySelector('[data-history-retry]').hidden && document.querySelector('[data-history-content]').hidden`);
+    await ev(`document.querySelector('[data-history-retry]').click()`);
+    await ready();
+    await check('Thử lại khôi phục biểu đồ', `${chart}?.config.type === 'line' && document.querySelector('[data-history-message-box]').hidden`);
+  }
 
   // ---------- theme ----------
   if (only.has('theme')) {
