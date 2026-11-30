@@ -85,6 +85,28 @@ test('trạng thái cảm biến không hợp lệ → null + cảnh báo, giá 
   assert.equal(r.reading.temperature, 27.5);
 });
 
+test('CO₂ thiếu xác nhận MQ-135 hợp lệ → bỏ ppm và mức', () => {
+  for (const mq135 of [undefined, 'ready']) {
+    const { reading, warnings } = parse(good({ sensors: { dht22: 'ok', mq135 } }));
+    assert.equal(reading.sensors.mq135, null);
+    assert.equal(reading.co2, null);
+    assert.equal(reading.levels.co2, null);
+    assert.equal(reading.temperature, 27.5);
+    assert.ok(warnings.some((w) => w.includes('sensors.mq135')));
+  }
+});
+
+test('MQ-135 báo ok nhưng ppm không dùng được → báo lỗi cảm biến', () => {
+  for (const co2 of [null, undefined, '850', 10001]) {
+    const { reading, warnings } = parse(good({ co2 }));
+    assert.equal(reading.sensors.mq135, 'error');
+    assert.equal(reading.co2, null);
+    assert.equal(reading.levels.co2, null);
+    assert.equal(reading.humidity, 64.5);
+    assert.ok(warnings.length > 0);
+  }
+});
+
 test('không gửi levels → backend tự tính', () => {
   const r = parse(good({ humidity: 88 }));
   assert.equal(r.reading.levelsSource, 'server');

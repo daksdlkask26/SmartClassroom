@@ -125,6 +125,20 @@ void respectsTelemetryPpmRange() {
     expectEstimate(atLimit.update(&aboveLimitAdc, 1, true), Status::Error, -1, "reject out-of-range before smoothing and rounding");
 }
 
+void calibratesFromStableReferenceSamples() {
+    // 250 ppm với a=1000, b=1: R0 bằng một phần tư RS trung bình.
+    const double stable[] = {9800.0, 10000.0, 10200.0};
+    double r0 = 0.0;
+    expect(mq135::r0FromReference(simpleCurve, 250.0, stable, 3, r0), "stable reference samples");
+    expect(std::abs(r0 - 2500.0) < 1e-8, "invert the curve using the mean RS");
+
+    const double drifting[] = {9000.0, 10000.0, 11000.0};
+    expect(!mq135::r0FromReference(simpleCurve, 250.0, drifting, 3, r0), "reject drifting samples");
+    expect(!mq135::r0FromReference(simpleCurve, 0.0, stable, 3, r0), "reject invalid reference ppm");
+    expect(!mq135::r0FromReference(simpleCurve, 250.0, stable, 1, r0), "require more than one sample");
+    expect(r0 == 2500.0, "failed calibration must leave R0 unchanged");
+}
+
 } // namespace
 
 int main() {
@@ -135,5 +149,6 @@ int main() {
     roundsOnlyAfterSmoothing();
     rejectsInvalidInputsAndResetsAfterGaps();
     respectsTelemetryPpmRange();
-    std::cout << "PASS: 7 MQ-135 simulation tests\n";
+    calibratesFromStableReferenceSamples();
+    std::cout << "PASS: 8 MQ-135 simulation tests\n";
 }

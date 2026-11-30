@@ -173,9 +173,11 @@ function renderMetric(root, metric, s, t) {
   const [unit, decimals] = cfg ? [cfg.unit, cfg.decimals] : FALLBACK_UNITS[metric];
   const latest = s.latest;
   const sensorState = latest?.sensors?.[METRICS[metric].sensor];
-  const value = latest?.[metric] ?? null;
+  const value = metric === 'co2' && sensorState !== 'ok' ? null : latest?.[metric] ?? null;
   const live = isLive(s.status);
   const text = formatNumber(value, decimals);
+  const sensorText = sensorState === 'error' ? t('metric.sensorError')
+    : sensorState === 'warming' ? t('metric.co2.warming') : '';
 
   // Số đo: "—" khi chưa có / không đọc được; giữ giá trị cuối (mờ) khi cũ / mất kết nối / ngoại tuyến
   // Chữ số Doto; dấu phẩy JetBrains Mono nhỏ hơn để khoảng cách giống DK-04 (G5 thêm hiệu ứng lật số)
@@ -190,13 +192,11 @@ function renderMetric(root, metric, s, t) {
   const readEl = box.querySelector('[data-readout]');
   readEl.classList.toggle('is-stale', value !== null && !live);
   readEl.setAttribute('aria-label', value === null
-    ? `${t(METRICS[metric].nameKey)}: ${t('metric.noData')}`
+    ? `${t(METRICS[metric].nameKey)}: ${sensorText || t('metric.noData')}`
     : `${t(METRICS[metric].nameKey)} ${text} ${t(`metric.${metric}.unitSpoken`)}`);
 
   // Cảm biến lỗi / đang làm nóng
   const sensorEl = box.querySelector('[data-sensor]');
-  const sensorText = sensorState === 'error' ? t('metric.sensorError')
-    : sensorState === 'warming' ? t('metric.co2.warming') : '';
   sensorEl.hidden = !sensorText;
   setText(sensorEl, sensorText);
 
@@ -223,7 +223,7 @@ function renderMetric(root, metric, s, t) {
     setGauge(gaugeEl, {
       value,
       stale: !live,
-      valueText: value === null ? t('metric.noData') : `${text} ${unit}${levelWord}`,
+      valueText: value === null ? sensorText || t('metric.noData') : `${text} ${unit}${levelWord}`,
     });
   }
 

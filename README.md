@@ -2,7 +2,7 @@
 
 Đồ án môn Vật lý cho CNTT: thiết bị IoT đặt trong phòng, đo độ ẩm, nhiệt độ, chất lượng không khí và báo về website, Telegram. Phần cứng gồm ESP32, DHT22, MQ-135 và thanh LED WS2812; dữ liệu đi qua MQTT (HiveMQ), được lưu trên Firestore.
 
-**Hiện trạng:** website chạy trọn bộ ở chế độ giả lập (không cần phần cứng, broker hay Firebase). Firmware ESP32 đã có mô-đun ước lượng CO₂ và kiểm thử giả lập.
+**Hiện trạng:** website chạy trọn bộ ở chế độ giả lập (không cần phần cứng, broker hay Firebase). Firmware ESP32 hỗ trợ đọc ADC của MQ-135, làm nóng và hiệu chuẩn R₀ qua USB. [Đấu dây và hiệu chuẩn MQ-135](firmware/README.md#đấu-dây-và-kiểm-tra-adc)
 
 ## Bắt đầu nhanh
 

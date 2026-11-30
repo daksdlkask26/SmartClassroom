@@ -8,6 +8,7 @@ namespace {
 
 // contract/system.json, metrics.co2.valid
 constexpr double maxTelemetryPpm = 10000.0;
+constexpr double maxCalibrationSpan = 0.05;
 
 bool positiveFinite(double value) {
     return value > 0.0 && std::isfinite(value);
@@ -44,6 +45,30 @@ bool resistanceFromAdcSamples(const Circuit& circuit, const double* adcVolts,
     if (!positiveFinite(resistance)) return false;
 
     rsOhms = resistance;
+    return true;
+}
+
+bool r0FromReference(const Curve& curve, double ppm, const double* rsOhms,
+                     std::size_t count, double& r0Ohms) {
+    if (rsOhms == nullptr || count < 2 || !positiveFinite(ppm) || ppm > maxTelemetryPpm
+        || !positiveFinite(curve.aPpm) || !positiveFinite(curve.b)) return false;
+
+    double minRs = rsOhms[0];
+    double maxRs = rsOhms[0];
+    double sumRs = 0.0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const double rs = rsOhms[i];
+        if (!positiveFinite(rs)) return false;
+        minRs = std::min(minRs, rs);
+        maxRs = std::max(maxRs, rs);
+        sumRs += rs;
+    }
+    const double meanRs = sumRs / static_cast<double>(count);
+    if ((maxRs - minRs) > maxCalibrationSpan * meanRs) return false;
+
+    const double r0 = meanRs * std::pow(ppm / curve.aPpm, 1.0 / curve.b);
+    if (!positiveFinite(r0)) return false;
+    r0Ohms = r0;
     return true;
 }
 
