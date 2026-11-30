@@ -243,7 +243,7 @@ File `src/providers/history/<tên>.js` xuất `create({ config, bus, log })` tr�
 
 Thêm `frontend/js/pages/<tên>.js` xuất `{ mount(el, { store, t, url, navigate }), unmount() }` và một dòng trong `frontend/js/routes.js`. Màu, khoảng cách lấy từ `css/tokens.css`, chuỗi đặt trong `strings/vi.json`. Thiếu dữ liệu thì hiện "—", không bao giờ hiện số giả.
 
-### Tuấn (ID 4, 5)
+### Tuấn (ID 2, 4, 5)
 
 Phần ghi Firestore (ID 4) và đọc lịch sử (ID 5) đã có khung chạy được; lược đồ nằm ở [`contract/README.md`](../contract/README.md) mục 8.1.
 
@@ -252,7 +252,7 @@ Phần ghi Firestore (ID 4) và đọc lịch sử (ID 5) đã có khung chạy 
 3. **Cách dữ liệu được ghi:** `plugins/firestore.js` nghe `bus.on('reading')`, mỗi bản tin ghi **một giao dịch** gồm document bản tin (`readings`, mã chống trùng từ `bootId` + `seq`) và cộng dồn vào document giờ (`hourly`: n, tổng, nhỏ nhất, lớn nhất). Dữ liệu giả lập (`MODE=sim`) ghi vào `readings_sim` / `hourly_sim`.
 4. **Cách lịch sử được đọc**. Đặt `HISTORY_PROVIDER=firestore` để dùng dữ liệu Firestore. API tính đúng khoảng `[from, to)`, dùng tổng hợp cho các giờ trọn và đọc bản ghi gốc ở tối đa hai giờ biên. Các chỉ số dùng chung cache 60 giây khi truy vấn cùng khoảng. Bản ghi `null` của một chỉ số được bỏ qua khi tính các thống kê của chỉ số đó. [Tham số API](../contract/README.md#khoảng-truy-vấn-lịch-sử)
 5. **Trang Lịch sử (ID 5)**. Mở `/lich-su` để chọn độ ẩm, nhiệt độ hoặc CO₂ ước lượng, xem 24 mốc giờ gần nhất, 7 ngày gồm hôm nay hoặc chọn ngày bắt đầu và kết thúc theo giờ Việt Nam. Trang dùng Chart.js 4.6.2 phục vụ từ `frontend/vendor/` và có bảng số theo từng mốc. Kiểm tra trên trình duyệt bằng `node tools/verify-web.cjs --only history` từ thư mục gốc. [Giấy phép Chart.js](../frontend/vendor/chartjs-LICENSE.md)
-6. **Firmware MQ-135 (ID 2):** gửi `co2` và `sensors.mq135` (`ok` · `warming` · `error`), kèm `bootId`, theo `contract/README.md` mục 2.1.
+6. **Firmware MQ-135 (ID 2)**. Firmware gửi `co2`, `sensors.mq135` (`ok` · `warming` · `error`) và `bootId`. Backend dùng ppm trong khoảng hợp lệ khi cảm biến báo `ok`. Trang Giám sát nhận dữ liệu qua WebSocket, hiển thị CO₂ ước lượng trên đồng hồ và báo trạng thái làm nóng, chờ hiệu chuẩn hoặc lỗi. [Đặc tả bản tin](../contract/README.md) · [Lắp và nghiệm thu MQ-135](../firmware/README.md#đấu-dây-và-kiểm-tra-adc)
 
 ### Thành (ID 1, 6, 7, 10)
 

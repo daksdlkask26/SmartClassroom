@@ -32,6 +32,10 @@ struct Estimate {
 bool resistanceFromAdcSamples(const Circuit& circuit, const double* adcVolts,
                               std::size_t sampleCount, double& rsOhms);
 
+// Nghịch đảo đường cong từ các lô RS ổn định ở cùng một nồng độ tham chiếu.
+bool r0FromReference(const Curve& curve, double ppm, const double* rsOhms,
+                     std::size_t count, double& r0Ohms);
+
 class Estimator {
 public:
     // r0Ohms = 0 biểu thị chưa có hiệu chuẩn. Khởi tạo lại khi đổi R0 hoặc cấu hình mạch.

@@ -167,6 +167,10 @@ void ensureMqtt() {
         Serial.println("[mqtt] mất kết nối");
         mqttWasConnected = false;
     }
+    // Kết nối TLS có thể chặn loop. Ưu tiên giữ nhịp lấy mẫu tham chiếu qua USB.
+    if (secrets::mqttHost[0] == '\0' || mq135_sensor::isCalibrating()) {
+        return;
+    }
     const unsigned long now = millis();
     if (lastMqttAttemptAt != 0 && now - lastMqttAttemptAt < kMqttRetryMs) {
         return;
@@ -239,13 +243,16 @@ void setup() {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     secureClient.setCACert(tls::rootCa);
+    secureClient.setHandshakeTimeout(10);
     mqtt.setServer(secrets::mqttHost, secrets::mqttPort);
     mqtt.setBufferSize(kMqttBufferBytes);
     mqtt.setKeepAlive(60);
+    mqtt.setSocketTimeout(5);
     mqtt.setCallback(onMqttMessage);
 }
 
 void loop() {
+    mq135_sensor::update();
     ensureWifi();
     if (WiFi.status() != WL_CONNECTED) {
         delay(50);
@@ -263,6 +270,7 @@ void loop() {
 
     ensureMqtt();
     if (!mqtt.connected()) {
+        delay(20);
         return;
     }
     mqtt.loop();

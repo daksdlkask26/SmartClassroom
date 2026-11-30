@@ -96,12 +96,16 @@ export function parseTelemetry(raw, contract, now = new Date()) {
     } else {
       values[m] = round(v, spec.decimals);
     }
-    // Cảm biến báo không ổn thì không tin giá trị (contract mục 2.1)
+    // CO₂ chỉ có giá trị khi MQ-135 xác nhận đọc được sau hiệu chuẩn.
     const sensorState = sensors[SENSOR_OF[m]];
-    if (sensorState && sensorState !== 'ok' && values[m] !== null) {
-      warnings.push(`${m} có giá trị nhưng sensors.${SENSOR_OF[m]}="${sensorState}" → bỏ giá trị`);
+    if ((sensorState || m === 'co2') && sensorState !== 'ok' && values[m] !== null) {
+      warnings.push(`${m} có giá trị nhưng sensors.${SENSOR_OF[m]}=${JSON.stringify(sensorState)} → bỏ giá trị`);
       values[m] = null;
     }
+  }
+  if (sensors.mq135 === 'ok' && values.co2 === null) {
+    if (obj.co2 === null) warnings.push('sensors.mq135="ok" nhưng co2 là null');
+    sensors.mq135 = 'error';
   }
 
   // Mức: dùng mức firmware tính (có khoảng trễ) nếu cả bộ hợp lệ; sai một chỗ thì backend tự tính cả bộ,
