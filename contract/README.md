@@ -183,7 +183,7 @@ Giao diện tự suy ra trạng thái thanh trên cùng (HANDOFF §3.4): **ĐANG
 | `GET /api/health` | Uy | | `{ ok, mqtt: "connected"/"disconnected", mode, uptimeS }` |
 | `GET /api/config` | Uy | | Nội dung `system.json` |
 | `GET /api/state` | Uy | | Như `data` của `hello` |
-| `GET /api/history` | **Tuấn (ID 5)**; khung chỉ có bản giả lập trong bộ nhớ | `metric` = `humidity`/`temperature`/`co2`, `from`, `to` (ISO), `bucket` = `hour`/`day` | [`api.history.json`](examples/api.history.json): mốc không có dữ liệu thì `avg/min/max = null`, `n = 0` |
+| `GET /api/history` | **Tuấn (ID 5)** | `metric` = `humidity`/`temperature`/`co2`, `from`, `to` (ISO), `bucket` = `hour`/`day` | [`api.history.json`](examples/api.history.json), với `avg/min/max: null` và `n: 0` ở mốc trống |
 | `POST /api/led/palette` | Uy (ID 3) | `{ "palette": { … } }` | `202 { sentAt }` |
 | `POST /api/led/test` | Uy (ID 3) | `{ "mode":"test", "on":true, "color":"#…" }` hoặc `{ "mode":"auto" }` | `202 { sentAt }` |
 | `GET /api/session` | Uy (ID 8, hiện là stub) | | `{ authEnabled: false, user: { username } }` |
@@ -198,6 +198,12 @@ Lỗi dùng chung một dạng ([`api.error.json`](examples/api.error.json)): `{
 | 503 | `MQTT_DOWN` | Backend chưa kết nối được broker |
 
 `202 Accepted` nghĩa là **đã gửi lệnh**, không phải thiết bị đã làm theo.
+
+### Khoảng truy vấn lịch sử
+
+- Tính mẫu có giờ nhận `receivedAt >= from` và `receivedAt < to`. Dùng dấu `Z` hoặc độ lệch múi giờ cho tham số có giờ, với độ phân giải mili giây. Tham số chỉ có ngày `YYYY-MM-DD` được hiểu là 00:00 UTC.
+- `bucket` mặc định là `hour`. Bỏ `to` để dùng giờ máy chủ. Bỏ `from` để lấy 24 giờ khi gom theo giờ hoặc 7 ngày khi gom theo ngày. Giới hạn tương ứng là 7 và 93 ngày.
+- `points[].t` là đầu giờ hoặc đầu ngày Việt Nam (00:00 UTC+7), biểu diễn dưới dạng UTC. Trường `from` trong kết quả là đầu mốc gom đầu tiên, còn giá trị được tính trong đúng khoảng đã yêu cầu. `n` đếm số mẫu hợp lệ của chỉ số được chọn.
 
 ---
 
@@ -241,7 +247,7 @@ devices/{deviceId}/readings_sim/{readingId}    MODE=sim (dữ liệu giả, tác
 
 ### 8.2 Hạn mức Firestore
 
-Gói miễn phí giới hạn lượt đọc và ghi mỗi ngày (kiểm tra con số hiện hành trên trang giá của Firebase). Ghi 30 giây một bản tin là 2.880 lượt mỗi ngày, ổn. **Đọc** mới là chỗ dễ vượt: trang Giám sát gọi `/api/history` 3 lần, mỗi 5 phút. Vì vậy provider lịch sử Firestore giữ dữ liệu gần đây trong bộ nhớ và chỉ hỏi Firestore cho khoảng cũ hơn, có cache (xem `server/README.md`).
+Provider đọc tổng hợp theo giờ và đọc bản ghi gốc ở tối đa hai giờ bị cắt bởi biên truy vấn. Kết quả đọc được chia sẻ giữa các chỉ số và các cách gom cùng khoảng trong 60 giây. Trang Giám sát gửi cùng khoảng 24 mốc tròn giờ cho cả ba chỉ số mỗi 5 phút. [Cấu hình và kiểm thử lịch sử](../server/README.md)
 
 ---
 

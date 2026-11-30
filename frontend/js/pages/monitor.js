@@ -3,9 +3,10 @@
 // · thẻ Đèn LED (thanh 8 bóng + tóm tắt mức) · 24 giờ qua (3 sparkline từ /api/history).
 // Không bao giờ hiện số giả: thiếu dữ liệu → "—", gauge trống, đèn xám "không rõ".
 import { STATUS, isLive } from '../core/connection.js';
-import { formatNumber, formatTime, splitNumber, NO_VALUE } from '../core/format.js';
+import { formatDayMonth, formatNumber, formatTime, splitNumber, NO_VALUE } from '../core/format.js';
 import { serverNow, onTick } from '../core/clock.js';
 import { getJSON } from '../core/api.js';
+import { HOUR_MS, HISTORY_METRICS, historyPath, historyRange } from '../core/history.js';
 import { ledColors, ledSummary } from '../core/led.js';
 import { sparkGeometry, dayRange } from '../core/spark.js';
 import { esc, icon, setText } from '../components/dom.js';
@@ -153,7 +154,7 @@ function template(t, s) {
         </div>
         <div class="ri-day">
           ${DAY_METRICS.map((metric) => `
-            <a class="ri-spark" data-metric="${metric}" href="/lich-su?chi-so=${{ humidity: 'do-am', temperature: 'nhiet-do', co2: 'co2' }[metric]}">
+            <a class="ri-spark" data-metric="${metric}" href="/lich-su?chi-so=${HISTORY_METRICS[metric]}">
               <span class="ri-spark__head">
                 <span class="ri-panel__title">${esc(t(METRICS[metric].titleKey))}</span>
                 <span class="ri-panel__meta" data-spark-range>${NO_VALUE}</span>
@@ -313,10 +314,9 @@ function renderDay(root, s, t, results) {
 }
 
 function renderDayRange(root, t) {
-  const hour = new Date(serverNow());
-  hour.setMinutes(0, 0, 0);
-  const hh = formatTime(hour);
-  setText(root.querySelector('[data-day-range]'), t('monitor.day.range', { from: hh, to: hh }));
+  const { from, to } = historyRange({ range: '24h' }, serverNow());
+  const label = (time) => formatTime(time) + ' ' + formatDayMonth(time);
+  setText(root.querySelector('[data-day-range]'), t('monitor.day.range', { from: label(from), to: label(to - HOUR_MS) }));
 }
 
 export default {
@@ -342,8 +342,9 @@ export default {
     };
 
     const refreshDay = async () => {
+      const period = historyRange({ range: '24h' }, serverNow());
       const results = await Promise.allSettled(DAY_METRICS.map((m) =>
-        getJSON(`/api/history?metric=${m}&bucket=hour`, { signal: ctrl.signal })));
+        getJSON(historyPath(m, 'hour', period), { signal: ctrl.signal })));
       if (ctrl.signal.aborted) return;
       dayResults = results;
       renderDay(el, store.get(), t, dayResults);

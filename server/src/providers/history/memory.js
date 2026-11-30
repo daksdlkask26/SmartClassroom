@@ -49,6 +49,7 @@ export function create({ config, bus, now = () => Date.now() }) {
     size: () => points.length,
 
     async query({ metric, from, to, bucket }) {
+      prune();
       const { unit, decimals } = config.contract.metrics[metric];
       const f = 10 ** decimals;
       const round = (v) => Math.round(v * f) / f;
@@ -57,13 +58,13 @@ export function create({ config, bus, now = () => Date.now() }) {
       const end = to.getTime();
 
       const out = [];
-      let i = points.findIndex((p) => p.t >= start);
+      let i = points.findIndex((p) => p.t >= from.getTime());
       if (i === -1) i = points.length;
       for (let b = start; b < end; b += size) {
         let n = 0; let sum = 0; let min = Infinity; let max = -Infinity;
         for (; i < points.length && points[i].t < b + size; i++) {
           const v = points[i][metric];
-          if (v === null || points[i].t >= end) continue;
+          if (!Number.isFinite(v) || points[i].t >= end) continue;
           n++; sum += v; min = Math.min(min, v); max = Math.max(max, v);
         }
         out.push(n

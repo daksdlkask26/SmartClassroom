@@ -2,8 +2,10 @@
 // Không có Emulator thì các bài này tự bỏ qua, nên `npm test` thường vẫn chạy được.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { loadConfig, readContract } from '../../src/config.js';
 import { createBus } from '../../src/core/bus.js';
+import { createApp } from '../../src/http/app.js';
 import { register } from '../../src/plugins/firestore.js';
 import { create as createHistory } from '../../src/providers/history/firestore.js';
 import { createFirestore } from '../../src/services/firestore/client.js';
@@ -89,6 +91,21 @@ test('plugin + provider đầu cuối: bus → Firestore → truy vấn lịch s
     assert.equal(day.points[0].n, 3);
     assert.equal(day.points[0].min, 60);
     assert.equal(day.points[0].max, 88);
+
+    const http = createApp({ config, log: quiet, history }).listen(0, '127.0.0.1');
+    await once(http, 'listening');
+    try {
+      const url = `http://127.0.0.1:${http.address().port}/api/history?metric=humidity&bucket=hour`;
+      const response = await fetch(`${url}&from=2026-11-22T07:40:00Z&to=2026-11-22T09:10:00Z`);
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.deepEqual(body.points.map((p) => [p.avg, p.n]), [[62, 1], [null, 0], [null, 0]]);
+      const invalid = await fetch(`${url}&from=2026-11-31`);
+      assert.equal(invalid.status, 400);
+      assert.equal((await invalid.json()).error.code, 'BAD_REQUEST');
+    } finally {
+      await new Promise((resolve) => http.close(resolve));
+    }
   } finally {
     await history.close();
   }

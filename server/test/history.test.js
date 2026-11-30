@@ -63,6 +63,31 @@ test('kiểm tra tham số /api/history', () => {
   for (const b of bad) assert.throws(() => parseHistoryQuery(b, now), (e) => e.status === 400, JSON.stringify(b));
 });
 
+test('lịch sử yêu cầu mốc ISO có ngày hợp lệ và nhóm hour/day là chuỗi', () => {
+  const now = new Date('2026-11-17T11:00:00Z');
+  for (const over of [
+    { bucket: 'constructor' }, { bucket: ['hour'] }, { from: ['2026-11-16'] },
+    { from: '11/16/2026' }, { from: '2026-11-31T08:00:00Z' }, { from: '2026-11-17T08:00:00' },
+    { from: '2026-11-17T08:00:00.0009Z' },
+  ]) assert.throws(() => parseHistoryQuery({ metric: 'co2', ...over }, now), { status: 400, code: 'BAD_REQUEST' });
+  const q = parseHistoryQuery({ metric: 'co2', from: '2026-11-17', to: '2026-11-17T18:00+07:00' }, now);
+  assert.equal(q.from.toISOString(), '2026-11-17T00:00:00.000Z');
+  assert.equal(q.to.toISOString(), '2026-11-17T11:00:00.000Z');
+  const exact = parseHistoryQuery({ metric: 'co2', from: '2026-11-17T08:00:00.001000Z' }, now);
+  assert.equal(exact.from.toISOString(), '2026-11-17T08:00:00.001Z');
+});
+
+test('gom trong bộ nhớ chỉ đếm mẫu từ from tới trước to, kể cả khi hai mốc cùng giờ', async () => {
+  const now = Date.parse('2026-11-17T10:00:00Z');
+  const history = create({ config, now: () => now });
+  history.seed([
+    reading('2026-11-17T08:10:00Z', 90), reading('2026-11-17T08:15:00Z', 0),
+    reading('2026-11-17T08:20:00Z', null), reading('2026-11-17T08:35:00Z', 80),
+  ]);
+  const r = await history.query({ metric: 'humidity', bucket: 'hour', from: new Date('2026-11-17T08:15:00Z'), to: new Date('2026-11-17T08:35:00Z') });
+  assert.deepEqual(r.points, [{ t: '2026-11-17T08:00:00.000Z', avg: 0, min: 0, max: 0, n: 1 }]);
+});
+
 test('lịch sử gieo sẵn: đủ 24 giờ trừ 1 giờ trống, độ ẩm vượt 85 % lúc 04:00–06:00', () => {
   const now = Date.parse('2026-11-17T07:30:00Z');
   const rs = generateHistory({ contract, hours: 24, now });
