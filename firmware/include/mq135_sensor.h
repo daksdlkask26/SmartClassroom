@@ -8,6 +8,10 @@ namespace mq135_sensor {
 
 void begin();
 
+// Gọi mỗi vòng loop, kể cả khi chưa kết nối mạng. Xử lý ADC và lệnh USB Serial.
+void update();
+bool isCalibrating();
+
 // Chưa làm nóng hoặc chưa có hiệu chuẩn R0 thì trả {false, 0, "warming"}; lỗi đọc thì "error".
 sc::Co2Reading read();
 

@@ -13,7 +13,7 @@ constexpr unsigned char dhtData = 4;
 // ID 10, Thành. Nút BOOT có sẵn trên board, giữ khoảng 5 giây để xóa cấu hình WiFi.
 constexpr unsigned char bootButton = 0;
 
-// ID 2, Tuấn (đề xuất, chưa nối). MQ-135 AO qua cầu chia áp, chân chỉ đọc thuộc ADC1.
+// ID 2, Tuấn. MQ-135 AO qua cầu chia áp, chân chỉ đọc thuộc ADC1.
 constexpr unsigned char mq135Analog = 34;
 
 // ID 3, Uy (đề xuất, chưa nối). WS2812 DIN, thanh 8 bóng cấp nguồn 5 V.

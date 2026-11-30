@@ -154,3 +154,33 @@ test('REST: /api/history có dữ liệu gieo sẵn và bản tin vừa nhận; 
   assert.equal(bad.status, 400);
   assert.equal((await bad.json()).error.code, 'BAD_REQUEST');
 });
+
+test('MQ-135 qua MQTT → WebSocket và REST, lịch sử chỉ đếm ppm hợp lệ', async () => {
+  const b = await browser();
+  const esp = await esp32('e2e-mq135');
+  const historyCount = async () => {
+    const response = await fetch(`${base}/api/history?metric=co2&bucket=hour`);
+    assert.equal(response.status, 200);
+    const { points } = await response.json();
+    return points.reduce((total, p) => total + p.n, 0);
+  };
+  const before = await historyCount();
+  const cases = [
+    { sensor: 'warming', co2: null, expected: ['warming', null, null] },
+    { sensor: 'ok', co2: 1250, expected: ['ok', 1250, 'watch'] },
+    { sensor: 'error', co2: null, expected: ['error', null, null] },
+    { sensor: 'ok', co2: 12000, expected: ['error', null, null] },
+    { co2: 850, expected: [null, null, null] },
+  ];
+  for (const [i, { sensor, co2, expected }] of cases.entries()) {
+    const seq = 600 + i;
+    const payload = { ...JSON.parse(telemetry(seq)), bootId: 'mq135-e2e', co2, sensors: { dht22: 'ok', mq135: sensor } };
+    await esp.publishAsync(config.topics.telemetry, JSON.stringify(payload));
+    const { data } = await b.next('reading', (r) => r.seq === seq);
+    assert.deepEqual([data.sensors.mq135, data.co2, data.levels.co2], expected);
+    assert.equal(data.humidity, 64.5);
+    const { latest } = await (await fetch(`${base}/api/state`)).json();
+    assert.deepEqual(latest, data);
+  }
+  assert.equal(await historyCount(), before + 1);
+});

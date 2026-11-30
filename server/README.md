@@ -243,7 +243,7 @@ File `src/providers/history/<tên>.js` xuất `create({ config, bus, log })` tr�
 
 Thêm `frontend/js/pages/<tên>.js` xuất `{ mount(el, { store, t, url, navigate }), unmount() }` và một dòng trong `frontend/js/routes.js`. Màu, khoảng cách lấy từ `css/tokens.css`, chuỗi đặt trong `strings/vi.json`. Thiếu dữ liệu thì hiện "—", không bao giờ hiện số giả.
 
-### Tuấn (ID 4, 5)
+### Tuấn (ID 2, 4, 5)
 
 Phần ghi Firestore (ID 4) và đọc lịch sử (ID 5) đã có khung chạy được; lược đồ nằm ở [`contract/README.md`](../contract/README.md) mục 8.1.
 
@@ -252,7 +252,7 @@ Phần ghi Firestore (ID 4) và đọc lịch sử (ID 5) đã có khung chạy 
 3. **Cách dữ liệu được ghi:** `plugins/firestore.js` nghe `bus.on('reading')`, mỗi bản tin ghi **một giao dịch** gồm document bản tin (`readings`, mã chống trùng từ `bootId` + `seq`) và cộng dồn vào document giờ (`hourly`: n, tổng, nhỏ nhất, lớn nhất). Dữ liệu giả lập (`MODE=sim`) ghi vào `readings_sim` / `hourly_sim`.
 4. **Cách lịch sử được đọc:** `providers/history/firestore.js` đọc các document **giờ** (24 giờ = 24 document cho cả ba chỉ số) rồi gom theo giờ hoặc ngày (00:00 UTC+7), kèm cache 60 giây. Nhờ vậy trang Giám sát tự làm mới mỗi 5 phút cũng không chạm hạn mức đọc mỗi ngày của gói miễn phí. Bật bằng `HISTORY_PROVIDER=firestore`.
 5. **Còn lại cho ID 5:** trang Lịch sử bằng Chart.js (`frontend/js/pages/history.js` đang là trang tạm; `frontend/vendor/chart.umd.min.js` tự đóng gói, không CDN; màu `--data-*`, vùng ngoài ngưỡng `--accent-alert-tint`, HANDOFF §3.3).
-6. **Firmware MQ-135 (ID 2):** gửi `co2` và `sensors.mq135` (`ok` · `warming` · `error`), kèm `bootId`, theo `contract/README.md` mục 2.1.
+6. **Firmware MQ-135 (ID 2):** backend chỉ dùng ppm trong khoảng hợp lệ khi `sensors.mq135` là `ok`. Trang Giám sát nhận dữ liệu qua WebSocket và hiển thị số, gauge cùng nhãn ước lượng. Lịch sử bỏ qua các mẫu CO₂ `null`. [Lắp và nghiệm thu MQ-135](../firmware/README.md#đấu-dây-và-kiểm-tra-adc)
 
 ### Thành (ID 1, 6, 7, 10)
 

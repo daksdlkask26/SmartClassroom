@@ -1,25 +1,43 @@
 # Firmware ESP32
 
-Thư mục này dành cho mã chạy trên ESP32 DevKitC, viết theo kiểu Arduino và nạp bằng Arduino IDE qua một script gom file (xem [Cách nạp](#cách-nạp)). Mô-đun MQ-135 thực hiện phần tính toán và kiểm thử giả lập của ID 2 trong [thuyết minh](../Docs/thuyet_minh.tex).
+Thư mục này dành cho mã chạy trên ESP32 DevKitC, viết theo kiểu Arduino và nạp bằng Arduino IDE qua một script gom file (xem [Cách nạp](#cách-nạp)). Mô-đun MQ-135 đọc ADC, hiệu chuẩn R₀ và gửi CO₂ ước lượng theo ID 2 trong [thuyết minh](../Docs/thuyet_minh.tex).
 
 ## Ước lượng CO₂ từ MQ-135 (ID 2)
 
-[`mq135_algorithm.h`](include/mq135_algorithm.h) và [`mq135_algorithm.cpp`](src/mq135_algorithm.cpp) dùng C++11. Mô-đun nhận một lô điện áp đã hiệu chuẩn tại chân ADC theo đơn vị V. Khi nối với Arduino-ESP32, đổi giá trị mV từ `analogReadMilliVolts()` bằng phép chia `1000.0`. Cấu hình `Circuit` lấy điện áp nguồn $V_C$, điện trở tải của module, hai điện trở chia áp và khoảng đo tuyến tính của ADC trên mạch thực tế. [Tài liệu ADC của Espressif](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/adc.html)
+### Đấu dây và kiểm tra ADC
 
-1. Lấy trung bình các mẫu đầu vào rồi khôi phục $V_{out} = \overline{V_{ADC}}(R_1 + R_2)/R_2$. Khi AO lấy tại nút giữa $R_S$ và $R_L$, cầu chia áp mắc song song với tải. Dùng $R_{L,eff} = R_L \parallel (R_1 + R_2)$ và $R_S = R_{L,eff}(V_C - V_{out})/V_{out}$. [Sơ đồ nguyên lý trong Phụ lục A](../Docs/Phu_luc_A_MQ135.pdf)
-2. Tính $C = a(R_S/R_0)^{-b}$. Truyền $a, b > 0$ và $R_0$ theo Ω của thiết bị khi tạo `Estimator`. Bộ kiểm thử dùng một đường tổng hợp có kết quả tính tay và đường tham khảo của GeorgK. Khi lắp mạch, cần chọn hệ số cho module thực tế. Ví dụ, tài liệu Winsen MQ-135 nêu đặc tuyến cho hydro, amoniac và toluen. [Hệ số GeorgK](https://github.com/GeorgK/MQ135/blob/master/MQ135.h) · [Tài liệu Winsen](https://www.winsen-sensor.com/manual/mq135.html)
-3. Giữ tối đa 3 giá trị ppm liên tiếp để lấy trung bình trượt, sau đó làm tròn. Khi một lô có mẫu bão hòa, giá trị không hữu hạn hoặc ppm nằm ngoài khoảng hợp lệ của hợp đồng, `update()` trả `Error` và bắt đầu lại bộ lọc từ lô hợp lệ tiếp theo.
+- Cấp nguồn 5 V ổn định cho MQ-135 và nối chung GND với ESP32. Đo $V_C$ tại module khi hệ thống đang chạy, thử cả lúc LED bật và tắt để kiểm tra độ sụt áp. Khoảng dùng để hiệu chuẩn là **4,9–5,1 V**. Giữ ESP32 và heater cấp điện cùng lúc để bộ đếm làm nóng phản ánh thời gian sử dụng. Nếu ESP32 lấy nguồn USB và MQ-135 lấy 5 V riêng, nối chung GND và để chân `V5` của ESP32 tách khỏi nguồn 5 V đó. [Tài liệu Winsen MQ135](https://www.winsen-sensor.com/manual/mq135.html) · [Cách cấp nguồn cho DevKitC](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/user_guide.html#power-supply-options)
+- Nối **AO → R₁ (10 kΩ) → GPIO34 (ADC1)** và **GPIO34 → R₂ (8,2 kΩ) → GND**. Dùng điện trở 1% và tụ 100 nF từ GPIO34 xuống GND, đặt gần ESP32. Cầu chia áp này đưa 5,1 V tại AO xuống khoảng 2,30 V tại ADC. MQ-135 có thể đưa 5 V ra AO nên phải lắp cầu chia áp trước khi nối với GPIO34. [Dải ADC khuyến nghị cho ESP32](https://docs.espressif.com/projects/esp-idf/en/v4.2/esp32/api-reference/peripherals/adc.html) · [Giảm nhiễu ADC](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/peripherals/adc/adc_calibration.html)
+- Công thức dùng AO lấy trực tiếp ở nút giữa $R_S$ và $R_L$. Xác định $R_L$ theo sơ đồ hoặc điện trở trên **module đang lắp**. Đo giá trị $R_L$, R₁ và R₂ khi đã tắt nguồn, tách một đầu điện trở nếu các nhánh khác ảnh hưởng phép đo. Điện trở tinh chỉnh ngưỡng DO phục vụ đầu ra số của module.
+- Mở Serial Monitor **115200 baud**, chọn xuống dòng **Newline** hoặc **Both NL & CR**, nhập `mq135 status`. So sánh mV in ra với đồng hồ đo giữa GPIO34 và GND. Firmware dùng `analogReadMilliVolts()` ở mức suy hao 11 dB, chấp nhận mẫu trong khoảng **trên 150 đến dưới 2450 mV**. Nếu điện áp đo bằng đồng hồ nằm trong dải nhưng firmware báo 0 mV, kiểm tra log lỗi hiệu chuẩn ADC và eFuse của ESP32. [API ADC Arduino-ESP32](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/adc.html)
+- Kiểm tra ADC trong không khí thoáng trước khi chờ đủ 48 giờ. Nếu tín hiệu sát 150 mV, kiểm tra $V_C$, GND và AO. Module có $R_L$ nhỏ có thể cần tăng điện trở tải theo sơ đồ của module để ADC làm việc trong vùng tuyến tính. Sau khi chỉnh tải, đo lại GPIO34 trong điều kiện sử dụng và dùng $R_L$ mới khi hiệu chuẩn.
 
-Khi làm nóng hoặc chưa có $R_0$ (truyền `0`), `update()` trả `Warming`. Khi tạo telemetry, ánh xạ `Ok` thành `sensors.mq135: "ok"` và `co2` bằng `Estimate::ppm`. Với `Warming` hoặc `Error`, gửi `"warming"` hoặc `"error"` và `co2: null`. Khi nạp $R_0$ mới, khởi tạo lại đối tượng. MQ-135 nhạy với nhiều loại khí nên ppm biểu thị xu hướng tham khảo.
+### Làm nóng và hiệu chuẩn R₀
+
+1. **Lần đầu**, giữ nguồn liên tục ít nhất **48 giờ** kể từ khi firmware nhận tín hiệu AO. Nếu mã ADC thô sát 0 liên tục 10 giây hoặc ESP32 reset trước mốc hoàn tất, bộ đếm bắt đầu lại. Bộ đếm dựa trên tín hiệu AO và giả định heater bật cùng ESP32. Mốc hoàn tất được lưu vào flash. Sau khi khởi động lại, chờ **10 phút** làm nóng trước khi dùng R₀ đã lưu hoặc bắt đầu hiệu chuẩn. Nếu module đã bảo quản lâu, tiếp tục cấp nguồn theo thời gian khuyến nghị của nhà sản xuất trước khi hiệu chuẩn. [Thời gian làm nóng sau bảo quản](https://www.winsen-sensor.com/manual/mq135.html)
+2. Đặt module ở nơi thoáng với nồng độ ổn định. Đặt một máy đo **NDIR** gần module để lấy ppm tham chiếu tại cùng thời điểm. Giữ điều kiện nhiệt độ, độ ẩm và luồng gió gần với lúc thiết bị vận hành. `mq135 status` cho biết mV và số giây làm nóng còn lại. Có thể thực hiện qua USB khi chưa cấu hình WiFi hoặc MQTT.
+3. Nhập lệnh theo thứ tự `mq135 calibrate <ppm_tham_chiếu> <Vc_V> <RL_Ω> <R1_Ω> <R2_Ω>`. Ví dụ, với các giá trị **minh họa** 450 ppm, 5,02 V, 10 kΩ, 10 kΩ và 8,2 kΩ, nhập `mq135 calibrate 450 5.02 10000 10000 8200`. Dùng dấu chấm cho phần thập phân và thay cả năm số bằng số đo của mạch và môi trường thực tế.
+4. Giữ module ở cùng vị trí trong khoảng một phút. Khi đạt 31 lô và độ trải $R_S$ (`max − min`) không vượt quá 5% trung bình, firmware ghi R₀ cùng các thông số mạch vào flash và in `Da luu R0`. Nếu phép thử thất bại, có thể chạy lại lệnh sau khi tín hiệu ổn định. Bản hiệu chuẩn trước đó vẫn sử dụng được sau khi kết thúc lần thử.
+5. Khi thay module, dùng `mq135 reset` để xóa hồ sơ MQ-135 và bắt đầu lại burn-in. Khi thay cầu chia áp hoặc nguồn trên cùng một module, đo lại các giá trị và chạy lại `mq135 calibrate`.
+
+[`mq135_algorithm.cpp`](src/mq135_algorithm.cpp) lấy trung bình 16 mẫu cho mỗi lô, khôi phục $V_{out}=\overline{V_{ADC}}(R_1+R_2)/R_2$ và tính $R_S=R_{L,eff}(V_C-V_{out})/V_{out}$ với $R_{L,eff}=R_L \parallel (R_1+R_2)$. Tại mốc tham chiếu, $R_0=\overline{R_S}(C_0/a)^{1/b}$. Khi chạy, firmware dùng $C=a(R_S/R_0)^{-b}$, lấy trung bình trượt ba lô rồi làm tròn. Bộ hệ số CO₂ lấy từ đường cong tham khảo GeorgK. MQ-135 phản ứng với nhiều loại khí nên kết quả biểu thị xu hướng chất lượng không khí. [Hệ số GeorgK](https://github.com/GeorgK/MQ135/blob/master/MQ135.h) · [Đặc tuyến MQ-135 của Winsen](https://www.winsen-sensor.com/manual/mq135.html)
+
+### Nghiệm thu với mạch thật
+
+1. Chạy backend ở `MODE=live` với cùng broker HiveMQ và mã `sc-01` của firmware. Khi bật **Giám sát**, kiểm tra **TRỰC TUYẾN** và đúng chế độ thiết bị thật. [Cấu hình HiveMQ](../server/README.md#hivemq-cloud)
+2. Khi đang làm nóng hoặc chờ R₀, kiểm tra `/api/state` có `sensors.mq135: "warming"` và `co2: null`. Sau hiệu chuẩn, kiểm tra `"ok"`, ppm trên đồng hồ và giá trị `co2` trong `[telemetry]` cùng khớp. Chờ một chu kỳ gửi bản tin (30 giây) sau khi trạng thái đổi.
+3. Khởi động lại và chờ thời gian làm nóng để xác nhận dùng được R₀ lưu trong flash. Tắt nguồn, ngắt AO và giữ R₂ nối GPIO34 xuống GND, rồi cấp nguồn lại để kiểm tra `"error"` và gauge trống. Lặp phép đo với NDIR ở vài mức thông gió để đánh giá sai số và độ lặp lại trong hộp sản phẩm.
 
 ### Chạy kiểm thử trên máy tính
 
-Từ thư mục `firmware/` với `g++` hỗ trợ C++11. Các ca kiểm thử bao gồm điện trở tải song song, ADC có nhiễu, lượng tử hóa 1 mV, trung bình trượt, làm tròn và dữ liệu lỗi.
+Từ thư mục `firmware/` với `g++` hỗ trợ C++11. Hai bộ kiểm thử bao gồm phép tính và vòng đời làm nóng, hiệu chuẩn, đọc lại flash sau khi khởi động và giữ R₀ khi lần hiệu chuẩn mới thất bại.
 
 ```bash
 mkdir -p build
 g++ -std=c++11 -Wall -Wextra -Werror -pedantic -Iinclude src/mq135_algorithm.cpp test/mq135_test.cpp -o build/mq135-test
 ./build/mq135-test
+g++ -std=c++11 -Wall -Wextra -Werror -pedantic -Itest/stubs -Iinclude src/mq135_algorithm.cpp src/mq135_sensor.cpp test/mq135_sensor_test.cpp -o build/mq135-sensor-test
+./build/mq135-sensor-test
 ```
 
 Trên Windows PowerShell, dùng các lệnh sau.
@@ -28,6 +46,8 @@ Trên Windows PowerShell, dùng các lệnh sau.
 New-Item -ItemType Directory -Path build -Force | Out-Null
 g++ -std=c++11 -Wall -Wextra -Werror -pedantic -Iinclude src/mq135_algorithm.cpp test/mq135_test.cpp -o build/mq135-test.exe
 .\build\mq135-test.exe
+g++ -std=c++11 -Wall -Wextra -Werror -pedantic -Itest/stubs -Iinclude src/mq135_algorithm.cpp src/mq135_sensor.cpp test/mq135_sensor_test.cpp -o build/mq135-sensor-test.exe
+.\build\mq135-sensor-test.exe
 ```
 
 ## Quy ước bắt buộc
@@ -52,7 +72,7 @@ Chốt chung cho cả nhóm, định nghĩa trong [`include/pins.h`](include/pin
 |---|---|---|---|---|
 | DHT22 (DATA) | 1 | Thành | **G4** | Đã dùng trong `main.cpp`. Nguồn 3V3, cần điện trở kéo lên 4,7-10 kΩ nếu module 4 chân trần |
 | Nút BOOT | 10 | Thành | **G0** | Có sẵn trên board |
-| MQ-135 (AO) | 2 | Tuấn | **G34** | Đề xuất. ADC1, chỉ đọc vào, **bắt buộc chia áp** vì AO có thể lên tới 5 V |
+| MQ-135 (AO) | 2 | Tuấn | **G34** | ADC1, chỉ đọc vào, **bắt buộc chia áp** vì AO có thể lên tới 5 V |
 | WS2812 (DIN) | 3 | Uy | **G18** | Đề xuất. Cấp nguồn 5 V (chân V5) |
 
 Không dùng: `SD0`..`SD3`, `CMD`, `CLK` (GPIO 6-11, nối bộ nhớ flash). Tránh: G2, G5, G12, G15 (chân khởi động), `TXD`/`RXD` (cổng USB). Chân analog phải thuộc ADC1 (G32-G39) vì WiFi luôn bật. Board chỉ có một chân `3V3` và một chân `V5`, nên dùng breadboard làm thanh nguồn chung.
@@ -65,7 +85,7 @@ Mỗi thiết bị có file riêng để ba người sửa song song, ít xung �
 |---|---|---|---|
 | [`src/main.cpp`](src/main.cpp) | Khung chung: WiFi, NTP, MQTT TLS, `telemetry`, `status`, LWT | Chung (Thành giữ) | Xong, chưa thử trên mạch |
 | [`dht22_sensor.*`](src/dht22_sensor.cpp) | Đọc DHT22 (ID 1) | Thành | Xong, chưa thử trên mạch |
-| [`mq135_sensor.*`](src/mq135_sensor.cpp) | Đọc ADC MQ-135, gọi `mq135_algorithm` (ID 2) | Tuấn | **Chỗ trống**: luôn báo `warming`, `co2: null` |
+| [`mq135_sensor.*`](src/mq135_sensor.cpp) | ADC, làm nóng, hiệu chuẩn R₀ và lưu flash (ID 2) | Tuấn | Chạy trong `loop()` kể cả khi mạng chưa kết nối |
 | [`mq135_algorithm.*`](src/mq135_algorithm.cpp) | Toán ước lượng CO₂, kiểm thử trên máy tính (ID 2) | Tuấn | Xong |
 | [`led_strip.*`](src/led_strip.cpp) | Thanh LED WS2812, lệnh `led/cmd` (ID 3) | Uy | **Chỗ trống**: chỉ ghi log |
 
@@ -100,7 +120,7 @@ Arduino IDE chỉ mở được thư mục phẳng có file `.ino`, còn repo t�
 
 **Quan trọng:** luôn sửa code ở `src/` và `include/`, **không sửa trong `smartclassroom/`**. Thư mục đó bị ghi đè mỗi lần chạy script và Git không theo dõi, nên sửa ở đó là mất. Script phát hiện file bị sửa tay và dừng lại để hỏi (`--force` để ghi đè). File lạ như `sketch.json` (Arduino IDE lưu board và cổng) được giữ nguyên.
 
-Đã kiểm tra: script chạy trên Linux, sketch sinh ra biên dịch được cho `esp32:esp32:esp32` không cảnh báo, và bản tin sinh ra qua `parseTelemetry`, `parseStatus` của backend. **Chưa kiểm tra**: trên mạch thật (chưa nối DHT22, chưa có tài khoản HiveMQ), trên Windows và macOS, và trên giao diện Arduino IDE.
+Script gom sketch đã được kiểm tra trên Linux và Windows. Firmware MQ-135 đã được biên dịch cho ESP32 Dev Module với PlatformIO trên Windows. Các bước xác nhận điện áp ADC, sai số và kết nối HiveMQ nằm ở mục [Nghiệm thu với mạch thật](#nghiệm-thu-với-mạch-thật).
 
 ## Cấu trúc
 
@@ -126,6 +146,6 @@ firmware/
 │   ├── main.cpp
 │   ├── mq135_algorithm.cpp
 │   └── mq135_sensor.cpp
-├── test/mq135_test.cpp
-└── platformio.ini          chưa kiểm tra, nhóm dùng Arduino IDE
+├── test/                   kiểm thử C++ trên máy tính
+└── platformio.ini          cấu hình biên dịch cho ESP32 Dev Module
 ```

@@ -233,16 +233,17 @@
 \section*{Phụ lục A: Phương pháp ước lượng CO\textsubscript{2} từ MQ-135}
 MQ-135 không đo trực tiếp nồng độ CO\textsubscript{2}. Nhóm ước lượng qua bốn bước nhằm cho giá trị ổn định và nhất quán, không đặt mục tiêu độ chính xác tuyệt đối.
 
-\textbf{Bước 1 --- Từ điện áp ra điện trở cảm biến.} Cảm biến (điện trở $R_S$) mắc nối tiếp với điện trở tải $R_L$ trên module, cấp nguồn $V_C = 5$ V. Điện áp ngõ ra được đưa qua cầu chia áp ($R_1$ nối tiếp, $R_2$ nối đất) để điện áp vào ADC nằm trong vùng đo tuyến tính của ESP32:
+\textbf{Bước 1 --- Từ điện áp ra điện trở cảm biến.} Cảm biến (điện trở $R_S$) mắc nối tiếp với điện trở tải $R_L$ trên module, cấp nguồn $V_C \approx 5$ V. Điện áp ngõ ra được đưa qua cầu chia áp ($R_1$ nối AO với ADC, $R_2$ nối ADC với đất) để điện áp vào ADC nằm trong vùng đo tuyến tính của ESP32. Cầu chia áp mắc song song với $R_L$:
 \[
   V_{\text{out}} = V_{\text{ADC}}\,\frac{R_1 + R_2}{R_2},
   \qquad
-  R_S = R_L\,\frac{V_C - V_{\text{out}}}{V_{\text{out}}}.
+  R_S = \bigl[R_L \parallel (R_1 + R_2)\bigr]\,
+  \frac{V_C - V_{\text{out}}}{V_{\text{out}}}.
 \]
 
-\textbf{Bước 2 --- Hiệu chuẩn $R_0$.} Sau khi làm nóng cảm biến 24--48 giờ, đặt thiết bị ở nơi thoáng, nơi nồng độ CO\textsubscript{2} xấp xỉ mức nền khí quyển $C_0$, đo $R_S$ và tính điện trở chuẩn $R_0$ theo đường đặc tuyến của nhà sản xuất. Giá trị $R_0$ được lưu vào bộ nhớ flash của ESP32.
+\textbf{Bước 2 --- Hiệu chuẩn $R_0$.} Sau lần làm nóng đầu tiên ít nhất 48 giờ, đặt thiết bị ở nơi thoáng và lấy nồng độ tham chiếu $C_0$ từ máy đo CO\textsubscript{2} NDIR đặt gần module. Với các lô mẫu $R_S$ ổn định, tính $R_0=\overline{R_S}(C_0/a)^{1/b}$ theo mô hình ở bước 3. Giá trị $R_0$ và thông số mạch được lưu vào bộ nhớ flash của ESP32.
 
-\textbf{Bước 3 --- Quy đổi theo đường đặc tuyến.} Đường đặc tuyến của nhà sản xuất cho CO\textsubscript{2} có dạng hàm lũy thừa, với $a$, $b$ là hệ số lấy từ datasheet:
+\textbf{Bước 3 --- Quy đổi theo đường đặc tuyến.} Nhóm dùng mô hình lũy thừa để ước lượng CO\textsubscript{2}, với $a$ và $b$ là hệ số tham khảo từ \href{https://github.com/GeorgK/MQ135/blob/master/MQ135.h}{GeorgK}:
 \[
   C_{\text{CO}_2} = a\left(\frac{R_S}{R_0}\right)^{-b}.
 \]

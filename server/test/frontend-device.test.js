@@ -20,8 +20,9 @@ const latest = (over = {}) => ({
 test('Thiết bị: hàng cảm biến theo trạng thái DHT22 / MQ-135 (DK-13)', () => {
   const on = { status: STATUS.ONLINE, t };
   assert.equal(sensorRow('dht22', { ...on, latest: latest() }).main, 'Đang đọc bình thường');
-  assert.equal(sensorRow('mq135', { ...on, latest: latest() }).main, 'Đã làm nóng');
-  assert.equal(sensorRow('mq135', { ...on, latest: latest({ sensors: { dht22: 'ok', mq135: 'warming' } }) }).main, 'Đang làm nóng');
+  assert.equal(sensorRow('mq135', { ...on, latest: latest() }).main, 'Đã hiệu chuẩn');
+  const warming = latest({ co2: null, sensors: { dht22: 'ok', mq135: 'warming' } });
+  assert.equal(sensorRow('mq135', { ...on, latest: warming }).main, 'Đang làm nóng hoặc chờ hiệu chuẩn');
   const err = sensorRow('dht22', { ...on, latest: latest({ sensors: { dht22: 'error', mq135: 'ok' } }) });
   assert.equal(err.main, 'Không đọc được');
   assert.equal(err.tone, 'alert');
