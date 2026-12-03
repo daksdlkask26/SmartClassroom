@@ -1,19 +1,31 @@
-// Khởi động giao diện: chuỗi → store → khung (rail, thanh trạng thái, tab bar) → WebSocket → router.
+// Khởi động giao diện: chuỗi → store → đọc phiên (/api/session) → (nếu đã đăng nhập mới mở WS) → router.
+// Khi AUTH_ENABLED=false: chạy y như cũ, không chặn truy cập.
 import { loadStrings, t } from './core/i18n.js';
 import { createStore, initialState } from './core/store.js';
 import { deriveStatus, STATUS } from './core/connection.js';
 import { onTick, serverNow, syncServerTime } from './core/clock.js';
 import { connectWs, wsUrl } from './core/ws.js';
-import { getJSON } from './core/api.js';
+import { getJSON, postJSON, setUnauthorizedHandler } from './core/api.js';
 import { createRouter } from './core/router.js';
 import { routes, redirects, notFound, railRoutes, tabRoutes, moreRoutes } from './routes.js';
 import { createRail } from './components/rail.js';
 import { createTabbar } from './components/tabbar.js';
 import { createStatusbar } from './components/statusbar.js';
 import { initToasts, showToast } from './components/toast.js';
-import { initTheme } from './core/theme.js';
+import { createSessionExpired } from './components/session-expired.js';
+import { initTheme, setForceLight } from './core/theme.js';
+import { saveToken } from './core/telegram-admin.js';
+import { clearLedMemo } from './pages/led.js';
 
 const $ = (id) => document.getElementById(id);
+
+/** Chỉ cho phép đường quay lại nội bộ hợp lệ (chặn URL ngoài và tránh lặp về /dang-nhap, /dang-ky). */
+function safeReturnPath(raw) {
+  if (typeof raw !== 'string') return '/giam-sat';
+  if (!raw.startsWith('/') || raw.startsWith('//')) return '/giam-sat';
+  if (/^\/(dang-nhap|dang-ky)(\/|\?|$)/.test(raw)) return '/giam-sat';
+  return raw;
+}
 
 async function boot() {
   initTheme();
@@ -25,18 +37,150 @@ async function boot() {
   }
 
   const store = createStore({ ...initialState, status: STATUS.CONNECTING });
+  const appEl = document.querySelector('.ri-app');
+  const chromeEls = [$('rail'), $('statusbar'), $('tabbar'), $('more')];
+  const pageEl = $('page');
+
+  let socket = null;
+  let router = null;
+  let current = null;
+  let currentRoute = null;
+  let token = 0;
+  let returnPath = '/giam-sat';
+  let loginNotice = null;
+  let loggingOut = false;
+
+  const isAuthRequired = () => {
+    const ss = store.get().session;
+    return Boolean(ss?.authEnabled && !ss?.user);
+  };
+
+  function setChromeHidden(hidden) {
+    appEl?.classList.toggle('ri-app--auth', hidden);
+    for (const el of chromeEls) {
+      if (!el) continue;
+      if (el.id === 'more') {
+        if (hidden) el.hidden = true;
+      } else {
+        el.hidden = hidden;
+      }
+    }
+  }
+
+  function syncThemeLock() {
+    const forceLight = Boolean(currentRoute?.authShell) || sessionExpired.isOpen() || isAuthRequired();
+    setForceLight(forceLight);
+  }
+
+  function openDataStream() {
+    if (socket) return;
+    socket = connectWs({
+      url: wsUrl(),
+      onConn: (conn) => store.set({ conn }),
+      onMessage(msg) {
+        if (msg.at) syncServerTime(msg.at);
+        const d = msg.data;
+        switch (msg.type) {
+          case 'hello':
+            syncServerTime(d.serverTime);
+            store.set({ config: d.config, mode: d.mode, latest: d.latest, device: d.device, led: d.led, telegram: d.telegram ?? null });
+            break;
+          case 'reading':
+            store.set((s) => ({ latest: d, beat: s.beat + 1 }));
+            break;
+          case 'device':
+            store.set({ device: d });
+            break;
+          case 'led':
+            store.set({ led: d });
+            break;
+          default:
+            break;
+        }
+      },
+    });
+  }
+
+  function closeDataStream() {
+    socket?.close();
+    socket = null;
+  }
+
+  /** Xóa sạch dữ liệu nhạy cảm trên trình duyệt khi đăng xuất hoặc gặp 401. */
+  function clearSensitiveState() {
+    closeDataStream();
+    clearLedMemo();
+    saveToken(null);
+    const authEnabled = Boolean(store.get().session?.authEnabled);
+    store.set({
+      ...initialState,
+      session: { authEnabled, user: null, expiresAt: null },
+      status: STATUS.CONNECTING,
+    });
+  }
+
+  async function handleLogout() {
+    if (loggingOut) return;
+    const ss = store.get().session;
+    if (!ss?.authEnabled) {
+      router?.navigate('/dang-nhap');
+      return;
+    }
+    loggingOut = true;
+    try {
+      await postJSON('/api/auth/logout', {}).catch(() => {});
+    } finally {
+      loggingOut = false;
+    }
+    clearSensitiveState();
+    returnPath = '/giam-sat';
+    syncThemeLock();
+    router?.navigate('/dang-nhap', { replace: true });
+  }
 
   // ---------- Khung ----------
   initToasts($('toasts'), { t });
-  const rail = createRail($('rail'), { routes: railRoutes, t });
+  const rail = createRail($('rail'), { routes: railRoutes, t, onLogout: handleLogout });
   const tabbar = createTabbar($('tabbar'), $('more'), { tabRoutes, moreRoutes, t });
-  let socket = null;
   const statusbar = createStatusbar($('statusbar'), { store, t, onRetry: () => socket?.reconnectNow() });
   $('rail').setAttribute('aria-label', t('app.nav'));
   $('tabbar').setAttribute('aria-label', t('app.nav'));
   document.querySelector('.ri-skip').textContent = t('app.skip');
 
-  // ---------- Trạng thái kết nối: tính lại khi dữ liệu đổi và mỗi giây (dữ liệu "cũ đi" theo thời gian) ----------
+  // ---------- Hộp thoại hết phiên (DK-03/MB-03) ----------
+  const sessionExpired = createSessionExpired({
+    t,
+    appEl,
+    navigate: (to, o) => router?.navigate(to, o),
+    onClose: () => syncThemeLock(),
+    onLoginSuccess(data) {
+      store.set({
+        session: { authEnabled: true, user: data?.user ?? null, expiresAt: data?.expiresAt ?? null },
+      });
+      syncThemeLock();
+      openDataStream();
+      const target = safeReturnPath(window.location.pathname + window.location.search + window.location.hash);
+      router?.navigate(target, { replace: true });
+    },
+  });
+
+  // Gặp 401 từ API dữ liệu (trừ /api/auth/*) → xóa số liệu và mở hộp thoại hết phiên.
+  setUnauthorizedHandler(() => {
+    const ss = store.get().session;
+    if (!ss?.authEnabled || sessionExpired.isOpen()) return;
+    const prevUser = ss.user?.username ?? '';
+    clearSensitiveState();
+    setForceLight(true);
+    sessionExpired.open({
+      username: prevUser,
+      onSwitchAccount() {
+        returnPath = safeReturnPath(window.location.pathname + window.location.search + window.location.hash);
+        router?.navigate('/dang-nhap', { replace: true });
+      },
+    });
+  });
+
+  // ---------- Trạng thái kết nối ----------
   function recompute() {
     const s = store.get();
     const { status } = deriveStatus({
@@ -54,55 +198,83 @@ async function boot() {
   store.subscribe((s) => s.config, recompute, { immediate: false });
   onTick(recompute);
 
-  // ---------- WebSocket ----------
-  socket = connectWs({
-    url: wsUrl(),
-    onConn: (conn) => store.set({ conn }),
-    onMessage(msg) {
-      if (msg.at) syncServerTime(msg.at);
-      const d = msg.data;
-      switch (msg.type) {
-        case 'hello':
-          syncServerTime(d.serverTime);
-          store.set({ config: d.config, mode: d.mode, latest: d.latest, device: d.device, led: d.led, telegram: d.telegram ?? null });
-          break;
-        case 'reading':
-          store.set((s) => ({ latest: d, beat: s.beat + 1 }));
-          break;
-        case 'device':
-          store.set({ device: d });
-          break;
-        case 'led':
-          store.set({ led: d });
-          break;
-        default:
-          break; // loại tin mới của hợp đồng sau này: bỏ qua
-      }
-    },
+  // ---------- Đọc phiên TRƯỚC khi mở WebSocket hay mount trang dữ liệu ----------
+  store.subscribe((s) => s.session, (session) => {
+    rail.setUser(session?.user?.username);
+    rail.setLogoutVisible(Boolean(session?.authEnabled));
   });
-
-  // ---------- Phiên (ID 8 làm thật; hiện luôn trả giangvien01) ----------
-  store.subscribe((s) => s.session, (session) => rail.setUser(session?.user?.username));
-  getJSON('/api/session')
-    .then((session) => store.set({ session }))
-    .catch((err) => showToast({
+  try {
+    const session = await getJSON('/api/session');
+    store.set({ session });
+  } catch (err) {
+    store.set({ session: { authEnabled: true, user: null, expiresAt: null } });
+    showToast({
       kind: 'failed',
       id: 'session',
       title: t('toast.apiFailed.title'),
       body: t('toast.apiFailed.body', { code: err.code ?? 'NETWORK' }),
-    }));
+    });
+  }
+
+  if (!isAuthRequired()) {
+    openDataStream();
+  }
+
+  const authActions = {
+    consumeNotice() {
+      const n = loginNotice;
+      loginNotice = null;
+      return n;
+    },
+    onRegisterSuccess(user) {
+      loginNotice = {
+        title: t('auth.register.successTitle'),
+        body: t('auth.register.successBody'),
+        username: user?.username ?? '',
+      };
+      router?.navigate('/dang-nhap');
+    },
+    onLoginSuccess(data) {
+      store.set({
+        session: { authEnabled: true, user: data?.user ?? null, expiresAt: data?.expiresAt ?? null },
+      });
+      openDataStream();
+      const target = safeReturnPath(returnPath);
+      returnPath = '/giam-sat';
+      router?.navigate(target, { replace: true });
+    },
+  };
 
   // ---------- Router ----------
-  const pageEl = $('page');
-  let current = null;
-  let token = 0;
-
-  const router = createRouter({
+  router = createRouter({
     routes,
     redirects,
     notFound,
     async onRoute(route, url, { initial, pop }) {
       const my = ++token;
+
+      // Chưa đăng nhập khi AUTH_ENABLED=true → nhớ trang muốn vào, ẩn khung và về /dang-nhap.
+      if (isAuthRequired() && !route.authShell) {
+        returnPath = safeReturnPath(url.pathname + url.search + url.hash);
+        currentRoute = { authShell: true };
+        setChromeHidden(true);
+        syncThemeLock();
+        router.navigate('/dang-nhap', { replace: true });
+        return;
+      }
+
+      // Đã đăng nhập khi AUTH_ENABLED=true mà mở lại /dang-nhap hoặc /dang-ky → đưa về trang dữ liệu.
+      const ss = store.get().session;
+      if (ss?.authEnabled && ss?.user && route.authShell) {
+        router.navigate(safeReturnPath(returnPath), { replace: true });
+        return;
+      }
+
+      currentRoute = route;
+      const isAuthShell = Boolean(route.authShell);
+      setChromeHidden(isAuthShell);
+      syncThemeLock();
+
       rail.setActive(route.id);
       tabbar.setActive(route.id);
       statusbar.setActive(route.id);
@@ -116,19 +288,25 @@ async function boot() {
         showToast({ kind: 'failed', id: 'route', title: t('toast.apiFailed.title'), body: err.message });
         return;
       }
-      if (my !== token) return; // người dùng đã bấm sang trang khác trong lúc tải
+      if (my !== token) return;
 
       current?.unmount?.();
       pageEl.classList.remove('is-entering');
       pageEl.replaceChildren();
       current = mod.default;
-      current.mount(pageEl, { store, t, url, route, navigate: (to, o) => router.navigate(to, o) });
+      current.mount(pageEl, {
+        store,
+        t,
+        url,
+        route,
+        auth: authActions,
+        navigate: (to, o) => router.navigate(to, o),
+      });
 
       if (!initial) {
         void pageEl.offsetWidth;
         pageEl.classList.add('is-entering');
         if (!pop) window.scrollTo({ top: 0 });
-        // Trình đọc màn hình đọc tiêu đề trang mới; bàn phím bắt đầu từ nội dung trang
         pageEl.querySelector('h1')?.focus({ preventScroll: true });
       }
     },

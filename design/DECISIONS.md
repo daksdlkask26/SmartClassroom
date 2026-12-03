@@ -342,3 +342,12 @@ Chủ dự án: "triển khai cả 5 đề xuất nâng cấp".
 Kèm theo: DK-05 nới khung 1365 → 1372 (bản nền DK-04 cao thêm 39 px); bảng 07-2 / 07-2m dời huy hiệu 2, 6 (+39) và 10, 11 (+35), sửa 5 chú giải; bìa thêm ST-16, ST-17, RS-xx; bảng 08 thêm quy ước RS-xx; HANDOFF §2, §3.1, §3.5, §3.12 (mới), §4, §5. Thuyết minh: Hình 9 (`dk04.png`) dựng lại vì DK-04 có nhãn mức + khối nhóm đèn, chú thích viết lại, PDF biên dịch lại (21 trang, Hình 9 vẫn ở trang 9). `exports/07-2_*` xuất lại; quét SVG bản mono: 0 màu nhấn.
 Không làm: nhãn mức cho phương án so sánh màu 09-A/B/C (lưu trữ).
 
+---
+
+## 9. Đổi chủ đề mặc định sang Sáng · Body (03/12/2026) — cập nhật D10
+
+**Quyết định:** Bỏ chế độ "Theo hệ điều hành"; mọi người mở website mặc định luôn dùng chủ đề **Sáng · Body**.
+- Các màn xác thực (`/dang-nhap`, `/dang-ky` và hộp thoại/trang hết phiên DK-03/MB-03) **luôn hiển thị Sáng**, khớp đúng bộ ảnh đối chiếu `design/exports/auth/` và dễ đọc khi trình chiếu.
+- Chỉ sau khi đăng nhập mới đổi được **Sáng · Body / Tối · Lid** ở trang **Tài khoản & phiên**; lựa chọn lưu trên trình duyệt (`localStorage`) và chỉ áp dụng cho các trang sau đăng nhập.
+- **Lý do:** đồng nhất trải nghiệm lần đầu (không bất ngờ đổi tối trên máy bật dark mode hệ điều hành), giữ 3 màn xác thực nhất quán với thiết kế và đơn giản hóa trạng thái trước khi đăng nhập.
+

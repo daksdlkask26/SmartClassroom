@@ -2,6 +2,7 @@
 // Hàm thuần, không đụng DOM: kiểm thử bằng node --test. Mỗi hàm trả { main, sub } hoặc chuỗi đã định dạng.
 import { isLive } from './connection.js';
 import { formatTime, NO_VALUE } from './format.js';
+import { colorName, effectiveLedMode, samePalette } from './led-editor.js';
 
 /** Hàng B (DHT22) / C (MQ-135). Không trực tiếp → "Không rõ" thay vì nói lại trạng thái cũ như thể còn đúng. */
 export function sensorRow(sensor, { status, latest, t }) {
@@ -13,16 +14,14 @@ export function sensorRow(sensor, { status, latest, t }) {
   return { main: NO_VALUE, sub: t(`device.${sensor}.note`), tone: 'unknown' };
 }
 
-const samePalette = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
 /** Hàng D (LED) theo mô hình LED mới (plan.md L1): "Tự động · bảng màu …" + "Gửi lúc hh:mm". */
 export function ledRow({ led, device, config, t }) {
-  const mode = led?.mode ?? device?.ledMode ?? null;
+  const mode = effectiveLedMode(led, device, null);
   const sub = led?.sentAt ? t('device.led.sent', { time: formatTime(led.sentAt) }) : t('device.led.notSent');
   if (mode === 'test') {
     const hex = led?.test?.color?.toUpperCase();
-    const named = config?.led?.namedColors?.find((c) => c.hex.toUpperCase() === hex);
-    const color = named ? `${named.name} ${hex}` : (hex ?? NO_VALUE);
+    const name = colorName(hex, config);
+    const color = name ? `${name} ${hex}` : (hex ?? NO_VALUE);
     return { main: t('device.led.test', { color, power: t(led?.test?.on ? 'device.led.on' : 'device.led.off') }), sub };
   }
   if (mode === 'auto') {

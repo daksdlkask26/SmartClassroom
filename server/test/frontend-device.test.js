@@ -54,6 +54,17 @@ test('Thiết bị: chế độ Kiểm tra đèn ghi tên màu + BẬT/TẮT', (
   assert.equal(ledRow({ led: { mode: 'test', test: { on: false, color: '#123456' } }, config, t }).main, 'Kiểm tra đèn · #123456 · TẮT');
 });
 
+test('Thiết bị: ưu tiên device.ledMode khi thiết bị online (ESP32 reboot về auto dù state.led từng là test)', () => {
+  const custom = { ...config.led.defaultPalette, humidity: ['#22E05A', '#FF7A00', '#FF2A2A'] };
+  const r = ledRow({
+    led: { mode: 'test', palette: custom, test: { on: true, color: '#00C9B7' } },
+    device: { online: true, ledMode: 'auto' },
+    config,
+    t,
+  });
+  assert.equal(r.main, 'Tự động · bảng màu tùy chỉnh');
+});
+
 test('Thiết bị: tên WiFi cấu hình SmartClassroom-SC01 từ mã thiết bị', () => {
   assert.equal(portalName('sc-01'), 'SmartClassroom-SC01');
   assert.equal(portalName(), 'SmartClassroom-SC01');

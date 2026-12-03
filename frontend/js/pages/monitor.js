@@ -8,6 +8,7 @@ import { serverNow, onTick } from '../core/clock.js';
 import { getJSON } from '../core/api.js';
 import { HOUR_MS, HISTORY_METRICS, historyPath, historyRange } from '../core/history.js';
 import { ledColors, ledSummary } from '../core/led.js';
+import { effectiveLedMode, effectiveLedState } from '../core/led-editor.js';
 import { sparkGeometry, dayRange } from '../core/spark.js';
 import { esc, icon, setText } from '../components/dom.js';
 import { gaugeSvg, setGauge } from '../components/gauge.js';
@@ -254,10 +255,11 @@ function renderMetric(root, metric, s, t) {
 /** Thanh LED trên thẻ + 8 ô trong Device Twin: mô phỏng từ bản tin mới nhất và bảng màu đã gửi (HANDOFF §3.5). */
 function renderLed(root, s, t) {
   const live = isLive(s.status);
-  const result = ledColors({ latest: s.latest, led: s.led, config: s.config, live });
+  const effLed = effectiveLedState(s.led, s.device, s.config?.led?.defaultPalette);
+  const result = ledColors({ latest: s.latest, led: effLed, config: s.config, live });
   paintLeds(root, result);
 
-  const mode = s.led?.mode ?? s.device?.ledMode ?? null;
+  const mode = effectiveLedMode(s.led, s.device, null);
   setText(root.querySelector('[data-led-mode]'),
     mode === 'auto' ? t('monitor.led.auto') : mode === 'test' ? t('monitor.led.test') : NO_VALUE);
   setText(root.querySelector('[data-led-summary]'),

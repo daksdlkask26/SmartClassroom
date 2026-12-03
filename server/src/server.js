@@ -1,6 +1,9 @@
 // Ghép các phần của backend (plan.md mục 6.1). Tách khỏi index.js để kiểm thử được toàn hệ thống.
 // Thứ tự: bus/state → lịch sử → MQTT → HTTP + WebSocket → theo dõi thiết bị → plugin.
 import http from 'node:http';
+import path from 'node:path';
+import { createLoginLimiter } from './auth/limiter.js';
+import { createAuthService } from './auth/service.js';
 import { createBus } from './core/bus.js';
 import { createDeviceWatch } from './core/device-watch.js';
 import { createLedStore } from './core/led-store.js';
@@ -20,6 +23,16 @@ import { createWsServer } from './ws/server.js';
  * @param {string} [opts.pluginsDir]  thay thư mục plugin khi kiểm thử
  */
 export async function startServer({ config, log, host, pluginsDir }) {
+  // Khởi tạo auth DB TRƯỚC HTTP và WebSocket khi AUTH_ENABLED=true. Lỗi mở DB phải dừng khởi động.
+  let authService = null;
+  let loginLimiter = null;
+  if (config.authEnabled) {
+    const authFile = path.join(config.dataDir, config.mode === 'live' ? 'auth-live.sqlite' : 'auth-sim.sqlite');
+    authService = createAuthService({ file: authFile, ttlS: config.authSessionTtlS });
+    loginLimiter = createLoginLimiter();
+    log.child('auth').info(`Đã mở CSDL tài khoản (${authFile})`);
+  }
+
   const bus = createBus(log.child('bus'));
   const ledStore = createLedStore({
     dir: config.dataDir, mode: config.mode, deviceId: config.deviceId,
@@ -40,11 +53,14 @@ export async function startServer({ config, log, host, pluginsDir }) {
 
   const mqttClient = createMqttClient({ config, state, log: log.child('mqtt') });
 
-  const app = createApp({ config, log: log.child('http'), getMqttStatus: mqttClient.status, state, history,
-    publishLedCmd: mqttClient.publishLedCmd,
+  const app = createApp({
+    config, log: log.child('http'), getMqttStatus: mqttClient.status, state, history,
+    publishLedCmd: mqttClient.publishLedCmd, authService, loginLimiter,
   });
   const server = http.createServer(app);
-  const ws = createWsServer({ server, state, bus, config, log: log.child('ws'), authorize: authorizeUpgrade({ config }) });
+  const ws = createWsServer({
+    server, state, bus, config, log: log.child('ws'), authorize: authorizeUpgrade({ config, authService }),
+  });
 
   try {
     await new Promise((resolve, reject) => {
@@ -54,6 +70,7 @@ export async function startServer({ config, log, host, pluginsDir }) {
   } catch (err) {
     await mqttClient.end().catch(() => {});
     await ws.close();
+    authService?.close();
     throw err;
   }
 
@@ -79,6 +96,7 @@ export async function startServer({ config, log, host, pluginsDir }) {
       await ws.close();
       await history.close();
       await ledStore.flush();
+      authService?.close();
       server.closeAllConnections?.();
       await new Promise((r) => server.close(() => r()));
       return { clean: failedPlugins.length === 0 };

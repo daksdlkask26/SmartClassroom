@@ -87,7 +87,8 @@ Mỗi thiết bị có file riêng để ba người sửa song song, ít xung �
 | [`dht22_sensor.*`](src/dht22_sensor.cpp) | Đọc DHT22 (ID 1) | Thành | Xong, chưa thử trên mạch |
 | [`mq135_sensor.*`](src/mq135_sensor.cpp) | ADC, làm nóng, hiệu chuẩn R₀ và lưu flash (ID 2) | Tuấn | Chạy trong `loop()` kể cả khi mạng chưa kết nối |
 | [`mq135_algorithm.*`](src/mq135_algorithm.cpp) | Toán ước lượng CO₂, kiểm thử trên máy tính (ID 2) | Tuấn | Xong |
-| [`led_strip.*`](src/led_strip.cpp) | Thanh LED WS2812, lệnh `led/cmd` (ID 3) | Uy | **Chỗ trống**: chỉ ghi log |
+| [`led_strip.*`](src/led_strip.cpp) | Thanh LED WS2812, lưu `Preferences` (`sc_led`), lệnh `led/cmd` (ID 3) | Uy | Xong logic/compile, chưa thử trên mạch |
+| [`led_logic.*`](src/led_logic.cpp) | Logic thuần LED: ngưỡng, hysteresis, parser `led/cmd`, nhịp nháy (ID 3) | Uy | Xong, có kiểm thử C++ (`script/test-led.cjs`) |
 
 Quy ước để tránh xung đột:
 
@@ -95,7 +96,7 @@ Quy ước để tránh xung đột:
 - Thêm thiết bị mới thì tạo cặp `<tên>.h` trong `include/` và `<tên>.cpp` trong `src/`, rồi thêm một dòng gọi trong `main.cpp`.
 - Mỗi người làm trên nhánh riêng (ví dụ `firmware/dht22`) và chỉ sửa file của mình. `main.cpp`, `pins.h` là file chung, sửa ít và gọn.
 
-Chưa gửi `levels` trong `telemetry`: backend tự tính, và Uy sẽ thêm khi làm ID 3 (contract mục 2.1).
+`telemetry` đã gửi kèm trường `levels` có khoảng trễ (hysteresis) tính từ `led_strip` để web hiển thị khớp màu LED trên hộp (`null` khi chưa có số đo hợp lệ). Lưu ý: hysteresis có thể giữ mức LED cũ sát ranh giới, trong khi bot Telegram so trực tiếp độ ẩm với 30/85 %.
 
 ## Cách nạp
 
@@ -104,7 +105,7 @@ Arduino IDE chỉ mở được thư mục phẳng có file `.ino`, còn repo t�
 **Cài một lần:**
 
 1. Arduino IDE 2, thêm board **esp32 by Espressif Systems** phiên bản **3.3.12** (bản đã biên dịch thử), chọn **ESP32 Dev Module**.
-2. Cài thư viện bằng Library Manager: **DHT sensor library** (1.4.7), **Adafruit Unified Sensor** (1.1.15), **PubSubClient** (2.8). Cùng phiên bản với bản đã biên dịch thử.
+2. Cài thư viện bằng Library Manager: **DHT sensor library** (1.4.7), **Adafruit Unified Sensor** (1.1.15), **PubSubClient** (2.8), **Adafruit NeoPixel** (1.15.6), **ArduinoJson** (7.4.3). Cùng phiên bản với bản đã biên dịch thử.
 3. Sao chép `include/secrets.example.h` thành `include/secrets.h`, điền WiFi và HiveMQ. **Không gửi hay nén thư mục có `secrets.h` cho người khác.**
 4. Windows: nếu máy không nhận board, cài driver CP210x của Silicon Labs. Linux: cần thuộc nhóm `dialout`.
 
@@ -128,6 +129,7 @@ Script gom sketch đã được kiểm tra trên Linux và Windows. Firmware MQ-
 firmware/
 ├── include/
 │   ├── dht22_sensor.h
+│   ├── led_logic.h
 │   ├── led_strip.h
 │   ├── mq135_algorithm.h
 │   ├── mq135_sensor.h
@@ -138,10 +140,12 @@ firmware/
 ├── script/
 │   ├── sync-sketch.cjs     gom file thành smartclassroom/
 │   ├── sync.bat            Windows
-│   └── sync.sh             Linux, macOS
+│   ├── sync.sh             Linux, macOS
+│   └── test-led.cjs        biên dịch và chạy test C++ LED + hồi quy MQ-135
 ├── smartclassroom/         do script sinh ra, Git bỏ qua
 ├── src/
 │   ├── dht22_sensor.cpp
+│   ├── led_logic.cpp
 │   ├── led_strip.cpp
 │   ├── main.cpp
 │   ├── mq135_algorithm.cpp

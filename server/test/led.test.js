@@ -1,6 +1,8 @@
 // G8 · Lệnh đèn LED: kiểm tra thân yêu cầu, mã lỗi REST và đường đi đầy đủ web → broker → ESP32 (contract mục 2.3, 6).
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -196,6 +198,35 @@ describe('toàn hệ thống: trang web → backend → broker → ESP32', () =>
     assert.deepEqual(led.palette.humidity, ['#22E05A', '#FF7A00', '#FF2A2A']);
   });
 
+  test('nhiều tab WebSocket cùng nhận đồng bộ tin led; lệnh 422 không phát tin và không đổi state.led', async () => {
+    const ws2Msgs = [];
+    const ws2 = new WebSocket(`ws://127.0.0.1:${app.port}/ws`);
+    ws2.on('message', (raw) => ws2Msgs.push(JSON.parse(raw.toString())));
+    await new Promise((r, j) => { ws2.once('open', r); ws2.once('error', j); });
+    try {
+      const beforeLed = app.state.led();
+      const bad = await post(base, '/api/led/test', { mode: 'test', on: true, color: 'khong-hop-le' });
+      assert.equal(bad.status, 422);
+      assert.deepEqual(app.state.led(), beforeLed);
+
+      const got = nextCmd();
+      const res = await post(base, '/api/led/test', { mode: 'test', on: true, color: '#FF7A00' });
+      assert.equal(res.status, 202);
+      const { sentAt } = await res.json();
+      await got;
+      await waitWs((x) => x.type === 'led' && x.data.sentAt === sentAt);
+      let tab2Got = null;
+      for (let i = 0; i < 80 && !tab2Got; i++) {
+        tab2Got = ws2Msgs.find((x) => x.type === 'led' && x.data.sentAt === sentAt);
+        if (!tab2Got) await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.ok(tab2Got, 'tab WebSocket thứ 2 phải nhận đồng bộ tin led');
+      assert.deepEqual(tab2Got.data.test, { on: true, color: '#FF7A00' });
+    } finally {
+      ws2.terminate();
+    }
+  });
+
   test('ESP32 rớt mạng (status online=false) → 409, broker không nhận lệnh nào', async () => {
     await esp.publishAsync(config.topics.status, JSON.stringify({ v: 1, online: false }), { qos: 1 });
     for (let i = 0; i < 60 && app.state.device().online; i++) await new Promise((r) => setTimeout(r, 25));
@@ -205,5 +236,101 @@ describe('toàn hệ thống: trang web → backend → broker → ESP32', () =>
     assert.equal(res.status, 409);
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(received, false);
+  });
+});
+
+describe('E2E với sim-esp32.js 8 bóng và khởi động lại không tự ghi đè palette', () => {
+  let broker; let app; let simProc; let ws; let config;
+  const pluginsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-led-sim-plugins-'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-led-sim-data-'));
+  const wsMsgs = [];
+  let simOut = '';
+
+  const waitUntil = async (pred, label) => {
+    for (let i = 0; i < 160; i++) {
+      if (pred()) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error(`Hết giờ chờ: ${label}\nsim stdout:\n${simOut}`);
+  };
+
+  before(async () => {
+    broker = await startBroker({ port: 0, log: () => {} });
+    config = loadConfig({
+      env: { PORT: '0', MQTT_URL: `mqtt://127.0.0.1:${broker.port}`, DATA_DIR: dataDir, AUTH_ENABLED: 'false' },
+      contract: readContract(),
+    });
+    app = await startServer({ config, log: quiet, host: '127.0.0.1', pluginsDir });
+    await waitUntil(() => app.mqtt.status() === 'connected', 'backend kết nối broker');
+
+    simProc = spawn(
+      process.execPath,
+      ['scripts/sim-esp32.js', '--url', `mqtt://127.0.0.1:${broker.port}`, '--device', config.deviceId, '--interval', '60'],
+      { cwd: new URL('../', import.meta.url), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+    );
+    simProc.stdout.on('data', (chunk) => { simOut += chunk.toString(); });
+
+    await waitUntil(() => app.state.device().online && app.state.latest() !== null, 'sim-esp32 trực tuyến và có telemetry');
+
+    ws = new WebSocket(`ws://127.0.0.1:${app.port}/ws`);
+    ws.on('message', (raw) => wsMsgs.push(JSON.parse(raw.toString())));
+    await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
+  });
+
+  after(async () => {
+    ws?.terminate();
+    if (simProc && simProc.exitCode === null) {
+      simProc.kill();
+      await once(simProc, 'exit').catch(() => {});
+    }
+    await app?.close();
+    await broker?.close();
+    fs.rmSync(pluginsDir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  test('test on (8 bóng) → test off (8 bóng tắt) → auto → đổi bảng 9 màu qua backend và sim-esp32.js', async () => {
+    const base = `http://127.0.0.1:${app.port}`;
+
+    // 1. Test ON: cả 8 bóng sáng
+    let res = await post(base, '/api/led/test', { mode: 'test', on: true, color: '#00C9B7' });
+    assert.equal(res.status, 202);
+    await waitUntil(() => simOut.includes('████  ████  ████  ████  (KIỂM TRA ĐÈN)'), 'sim test on 8 bóng');
+    await waitUntil(() => app.state.device().ledMode === 'test', 'device.ledMode=test');
+
+    // 2. Test OFF: cả 8 bóng tắt
+    res = await post(base, '/api/led/test', { mode: 'test', on: false, color: '#00C9B7' });
+    assert.equal(res.status, 202);
+    await waitUntil(() => simOut.includes('░░░░  ░░░░  ░░░░  ░░░░  (KIỂM TRA ĐÈN)'), 'sim test off 8 bóng');
+
+    // 3. Về tự động: khôi phục 2 bóng hệ thống và device.ledMode=auto
+    res = await post(base, '/api/led/test', { mode: 'auto' });
+    assert.equal(res.status, 202);
+    await waitUntil(() => /Nhận lệnh LED \(auto\).*████  .*\(tự động\)/.test(simOut), 'sim về auto');
+    await waitUntil(() => app.state.device().ledMode === 'auto', 'device.ledMode=auto');
+
+    // 4. Đổi bảng 9 màu: sim nhận đủ 9 màu, server lưu state.led và phát WS
+    const custom = { ...DEFAULT, temperature: ['#00C9B7', '#FF7A00', '#8A3FFF'] };
+    res = await post(base, '/api/led/palette', { palette: custom });
+    assert.equal(res.status, 202);
+    const { sentAt } = await res.json();
+    await waitUntil(() => simOut.includes('bảng 9 màu'), 'sim nhận bảng 9 màu');
+    await waitUntil(() => wsMsgs.some((m) => m.type === 'led' && m.data.sentAt === sentAt), 'WS nhận tin led palette');
+    assert.deepEqual(app.state.led().palette, custom);
+  });
+
+  test('khởi động lại backend có led-store sẵn không tự gửi lệnh ghi đè palette xuống sim-esp32.js', async () => {
+    const beforeLines = simOut.split(/\r?\n/).filter((l) => l.includes('Nhận lệnh LED')).length;
+    ws.terminate();
+    await app.close();
+
+    app = await startServer({ config, log: quiet, host: '127.0.0.1', pluginsDir });
+    await waitUntil(() => app.mqtt.status() === 'connected' && app.state.device().online, 'backend khởi động lại');
+    await new Promise((r) => setTimeout(r, 250));
+
+    const afterLines = simOut.split(/\r?\n/).filter((l) => l.includes('Nhận lệnh LED')).length;
+    assert.equal(afterLines, beforeLines, 'khởi động lại backend không được tự publish led/cmd');
+    assert.equal(app.state.led().mode, null);
+    assert.deepEqual(app.state.led().palette.temperature, ['#00C9B7', '#FF7A00', '#8A3FFF']);
   });
 });

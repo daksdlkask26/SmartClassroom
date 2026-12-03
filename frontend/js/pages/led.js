@@ -6,13 +6,13 @@
 // Kiểm tra đèn: một màu cho cả thanh + Bật/Tắt gửi ngay; banner + "Về tự động".
 //
 // Chỉ ghi "Đã gửi …" — không bao giờ "đèn đã đổi" (firmware không gửi xác nhận). Thiết bị ngoại tuyến → khóa gửi.
-import { STATUS, isLive } from '../core/connection.js';
+import { isLive } from '../core/connection.js';
 import { formatNumber, formatTime, NO_VALUE } from '../core/format.js';
 import { postJSON } from '../core/api.js';
 import { ledColors } from '../core/led.js';
 import {
   METRICS, parseHex, colorName, colorLabel, clonePalette, samePalette, sentPalette, paletteDiff, diffSummary,
-  duplicateLevels, bandText, scaleSegments, valuePercent, previewLeds, testLeds,
+  duplicateLevels, bandText, scaleSegments, valuePercent, previewLeds, testLeds, ledLockReason, effectiveLedMode, effectiveLedState,
 } from '../core/led-editor.js';
 import { esc, icon, setText } from '../components/dom.js';
 import { ledStrip, paintLeds } from '../components/led-strip.js';
@@ -33,6 +33,14 @@ const NBSP = ' ';
 const memo = { tab: null, palette: null, base: null, testColor: null };
 let offs = [];
 
+/** Xóa sạch bản nháp cấp module khi đăng xuất hoặc hết phiên (ID 8). */
+export function clearLedMemo() {
+  memo.tab = null;
+  memo.palette = null;
+  memo.base = null;
+  memo.testColor = null;
+}
+
 const levelsOf = (config) => config?.led?.levelOrder ?? FALLBACK_LEVELS;
 const pairOf = (config, m) => (config?.led?.pairs?.[m] ?? []).join('–');
 const unitOf = (config, m) => config?.metrics?.[m]?.unit ?? '';
@@ -41,13 +49,8 @@ const valueText = (config, m, v) => {
   return n === NO_VALUE ? n : `${n}${NBSP}${unitOf(config, m)}`;
 };
 
-/** Gửi được khi WebSocket mở và máy chủ báo thiết bị trực tuyến (máy chủ cũng chặn: 409 DEVICE_OFFLINE). */
-function lockReason(s) {
-  if (s.conn?.ws === 'closed') return 'disconnected';
-  if (s.device?.online === false && s.status === STATUS.DEVICE_OFFLINE) return 'offline';
-  if (s.conn?.ws !== 'open' || s.device?.online !== true) return s.device?.online === false ? 'offline' : 'connecting';
-  return null;
-}
+/** Gửi được khi WebSocket mở, thiết bị trực tuyến và số liệu không bị cũ (máy chủ cũng chặn 409). */
+const lockReason = ledLockReason;
 
 // ---------------------------------------------------------------- khung HTML
 
@@ -300,23 +303,25 @@ function template(t, s, tab) {
 
 // ---------------------------------------------------------------- vẽ theo trạng thái
 
-function bannersHtml(t, s, lock) {
+function bannersHtml(t, s, lock, sending = false) {
   const out = [];
-  if (lock === 'offline' || lock === 'disconnected') {
+  if (lock === 'offline' || lock === 'disconnected' || lock === 'stale') {
+    const tone = lock === 'stale' ? 'ri-banner--warning' : 'ri-banner--error';
+    const titleKey = lock === 'offline' ? 'led.offline.title' : lock === 'stale' ? 'led.stale.title' : 'led.lock.disconnected';
     out.push(`
-      <div class="ri-banner ri-banner--error ri-ledbanner" role="status">
+      <div class="ri-banner ${tone} ri-ledbanner" role="status">
         ${icon('triangle-alert', 'ri-icon--sm')}
-        <p><strong>${esc(t(lock === 'offline' ? 'led.offline.title' : 'led.lock.disconnected'))}</strong>
+        <p><strong>${esc(t(titleKey))}</strong>
         <span>${esc(t('led.offline.body'))}</span></p>
         <a class="ri-link" href="/thiet-bi">${esc(t('led.offline.link'))} ${icon('arrow-right', 'ri-icon--sm')}</a>
       </div>`);
   }
-  if ((s.led?.mode ?? s.device?.ledMode) === 'test') {
+  if (effectiveLedMode(s.led, s.device) === 'test') {
     out.push(`
       <div class="ri-banner ri-banner--warning ri-ledbanner">
         ${icon('lightbulb', 'ri-icon--sm')}
         <p><strong>${esc(t('led.testBanner.title'))}</strong> <span>${esc(t('led.testBanner.body'))}</span></p>
-        <button class="ri-btn" type="button" data-act="auto"${lock ? ' disabled' : ''}>${esc(t('led.backToAuto'))}</button>
+        <button class="ri-btn" type="button" data-act="auto"${lock || sending ? ' disabled' : ''}>${esc(t('led.backToAuto'))}</button>
       </div>`);
   }
   return out.join('');
@@ -352,8 +357,8 @@ function renderAuto(root, s, t, ui) {
   }
   root.querySelector('[data-pv-unknown]').hidden = Boolean(preview);
 
-  // Trên hộp + dòng ĐÃ GỬI (mobile): bảng đã gửi, cùng cách tính với thẻ LED ở Giám sát
-  const onBox = ledColors({ latest: s.latest, led: s.led?.mode ? s.led : { mode: 'auto', palette: ui.base }, config, live });
+  // Trên hộp + dòng ĐÃ GỬI (mobile): đối chiếu state.led với device.ledMode và bảng đã gửi
+  const onBox = ledColors({ latest: s.latest, led: effectiveLedState(s.led, s.device, ui.base), config, live });
   paintLeds(root.querySelector('[data-box-strip]'), onBox);
   paintLeds(root.querySelector('[data-sent-strip]'), onBox);
   const sentAt = s.led?.palette ? s.led.sentAt : null;
@@ -453,9 +458,10 @@ function renderAuto(root, s, t, ui) {
 function renderTest(root, s, t, ui) {
   const { config } = s;
   const draft = ui.testColor;
-  const inTest = s.led?.mode === 'test' && s.led.test;
-  const sentColor = inTest ? s.led.test.color : null;
-  const on = Boolean(inTest && s.led.test.on);
+  const eff = effectiveLedState(s.led, s.device, ui.base);
+  const inTest = eff.mode === 'test' && Boolean(eff.test);
+  const sentColor = inTest ? eff.test.color : null;
+  const on = Boolean(inTest && eff.test.on);
 
   paintLeds(root.querySelector('[data-test-strip]'), testLeds({ color: draft, on: true }, config));
   setText(root.querySelector('[data-test-draft]'), `${colorName(draft, config) ? `${colorName(draft, config)} · ` : ''}${draft}`);
@@ -509,7 +515,7 @@ export default {
   mount(el, { store, t }) {
     const s0 = store.get();
     const ui = {
-      tab: memo.tab ?? ((s0.led?.mode ?? s0.device?.ledMode) === 'test' ? 'test' : 'auto'),
+      tab: memo.tab ?? (effectiveLedMode(s0.led, s0.device) === 'test' ? 'test' : 'auto'),
       base: null,
       palette: null,
       editing: null,
@@ -522,6 +528,8 @@ export default {
       testColor: memo.testColor ?? parseHex(s0.led?.test?.color) ?? defaultTestColor(s0.config),
     };
     let bannerKey = null;
+    let alive = true;
+    let inflight = null;
 
     /** Bảng đã gửi đổi (lệnh từ tab khác, hoặc vừa gửi xong): bản nháp chưa sửa thì đi theo. */
     const syncBase = () => {
@@ -539,13 +547,14 @@ export default {
     };
 
     const render = () => {
+      if (!alive) return;
       const s = store.get();
       if (!s.config?.led || !el.querySelector('[data-tab]')) return;
       const lock = lockReason(s);
-      const key = `${lock}|${s.led?.mode ?? s.device?.ledMode}`;
+      const key = `${lock}|${effectiveLedMode(s.led, s.device)}`;
       if (key !== bannerKey) {
         bannerKey = key;
-        el.querySelector('[data-banners]').innerHTML = bannersHtml(t, s, lock);
+        el.querySelector('[data-banners]').innerHTML = bannersHtml(t, s, lock, Boolean(ui.sending));
       } else {
         const back = el.querySelector('[data-banners] [data-act="auto"]');
         if (back) back.disabled = Boolean(lock) || Boolean(ui.sending);
@@ -556,18 +565,23 @@ export default {
     };
 
     const rebuild = () => {
+      if (!alive) return;
       syncBase();
       bannerKey = null;
       el.innerHTML = template(t, store.get(), ui.tab);
       render();
     };
 
-    /** Gửi lệnh; chỉ ghi "đã gửi", lỗi thì giữ bản nháp (ST-08). */
+    /** Gửi lệnh; chặn bấm liên tiếp, hủy an toàn khi đổi trang, chỉ ghi "đã gửi", lỗi giữ nháp (ST-08). */
     const send = async (kind, path, body, patch) => {
+      if (!alive || ui.sending) return;
       ui.sending = kind;
+      const ctrl = new AbortController();
+      inflight = ctrl;
       render();
       try {
-        const { sentAt } = await postJSON(path, body);
+        const { sentAt } = await postJSON(path, body, { signal: ctrl.signal });
+        if (!alive) return;
         // Giống state.applyLedSent ở máy chủ; tin WebSocket "led" đến sau sẽ ghi đè bằng đúng giá trị này
         store.set((s) => ({ led: { ...(s.led ?? {}), ...patch, sentAt } }));
         ui.lastSent = { kind, at: sentAt };
@@ -577,6 +591,15 @@ export default {
           body: t('led.toast.body', { time: formatTime(sentAt) }),
         });
       } catch (err) {
+        if (!alive || err?.name === 'AbortError') return;
+        // Nhánh 401 chừa sẵn cho U3/U4 (quy trình mất phiên): giữ nháp, không tự gửi lại lệnh.
+        if (err?.status === 401) {
+          showToast({
+            kind: 'failed', id: 'led', timeoutMs: 0, title: t('led.toast.failed'),
+            body: t('led.err.UNAUTHORIZED'),
+          });
+          return;
+        }
         const code = err?.code ?? 'NETWORK';
         const known = ['DEVICE_OFFLINE', 'MQTT_DOWN', 'NETWORK'].includes(code);
         showToast({
@@ -584,9 +607,12 @@ export default {
           body: known ? t(`led.err.${code}`) : t('led.err.other', { code }),
         });
       } finally {
+        if (inflight === ctrl) inflight = null;
         ui.sending = null;
-        syncBase();
-        render();
+        if (alive) {
+          syncBase();
+          render();
+        }
       }
     };
 
@@ -665,12 +691,15 @@ export default {
         case 'test-apply':
           return send('test', '/api/led/test', { mode: 'test', on: true, color: ui.testColor },
             { mode: 'test', test: { on: true, color: ui.testColor } });
-        case 'test-cancel':
-          ui.testColor = (s.led?.mode === 'test' && s.led.test?.color) || defaultTestColor(s.config);
+        case 'test-cancel': {
+          const eff = effectiveLedState(s.led, s.device, ui.base);
+          ui.testColor = (eff.mode === 'test' && eff.test?.color) || defaultTestColor(s.config);
           return render();
+        }
         case 'power': {
-          const on = s.led?.mode === 'test' && s.led.test?.on;
-          const color = on ? s.led.test.color : ui.testColor;
+          const eff = effectiveLedState(s.led, s.device, ui.base);
+          const on = eff.mode === 'test' && Boolean(eff.test?.on);
+          const color = on ? eff.test.color : ui.testColor;
           return send('test', '/api/led/test', { mode: 'test', on: !on, color }, { mode: 'test', test: { on: !on, color } });
         }
         default:
@@ -729,6 +758,9 @@ export default {
       store.subscribe((s) => s.device, render, { immediate: false }),
       store.subscribe((s) => s.conn, render, { immediate: false }),
       () => {
+        alive = false;
+        inflight?.abort();
+        inflight = null;
         el.removeEventListener('click', onClick);
         el.removeEventListener('submit', onSubmit);
         el.removeEventListener('change', onChange);

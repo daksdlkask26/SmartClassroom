@@ -9,6 +9,13 @@ export class ApiError extends Error {
   }
 }
 
+let unauthorizedHandler = null;
+
+/** Đăng ký hàm xử lý khi API trả 401 (trừ /api/auth/* — đó là sai mật khẩu). */
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = typeof fn === 'function' ? fn : null;
+}
+
 async function request(method, path, body, { signal, headers = {} } = {}) {
   let res;
   try {
@@ -35,7 +42,11 @@ async function request(method, path, body, { signal, headers = {} } = {}) {
     // thân rỗng hoặc không phải JSON
   }
   if (!res.ok) {
-    throw new ApiError(res.status, data?.error?.code ?? `HTTP_${res.status}`, data?.error?.message ?? res.statusText);
+    const code = data?.error?.code ?? `HTTP_${res.status}`;
+    if (res.status === 401 && !String(path).startsWith('/api/auth/')) {
+      unauthorizedHandler?.({ path, code });
+    }
+    throw new ApiError(res.status, code, data?.error?.message ?? res.statusText);
   }
   return data;
 }

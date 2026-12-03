@@ -1,30 +1,80 @@
-// Chặn truy cập khi chưa đăng nhập — ID 8 thay phần thân, GIỮ nguyên chữ ký hàm.
-// Hiện AUTH_ENABLED=false nên cho qua tất cả.
+// Middleware xác thực phiên và kiểm tra Origin (ID 8).
+// Giữ nguyên chữ ký tên hàm cũ: requireAuth, authorizeUpgrade, isAdminSession.
+// Khi AUTH_ENABLED=false, mọi kiểm tra phiên cho qua như cũ.
+import { sameOrigin } from '../../ws/server.js';
+import { ApiError } from '../errors.js';
 
-/** Middleware Express cho các API cần đăng nhập. */
+export const SESSION_COOKIE = 'sc_session';
+
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+/** Tách header Cookie thành object gọn; bỏ qua mục lỗi định dạng. */
+export function parseCookies(header) {
+  const out = {};
+  if (typeof header !== 'string' || header.length === 0) return out;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const name = part.slice(0, eq).trim();
+    const rawVal = part.slice(eq + 1).trim();
+    if (!name) continue;
+    try {
+      out[name] = decodeURIComponent(rawVal);
+    } catch {
+      out[name] = rawVal;
+    }
+  }
+  return out;
+}
+
+/** Đọc token phiên từ cookie sc_session của request HTTP hoặc WebSocket upgrade. */
+export function readSessionToken(req) {
+  return parseCookies(req?.headers?.cookie)[SESSION_COOKIE] || null;
+}
+
+/** Gắn thông tin phiên thật vào req.auth ({ user, expiresAt } hoặc null) ở đầu router /api. */
+export function attachSession({ config, authService = null }) {
+  return (req, _res, next) => {
+    if (!config.authEnabled || !authService) {
+      req.auth = null;
+      return next();
+    }
+    const token = readSessionToken(req);
+    req.auth = token ? authService.getSession(token) : null;
+    next();
+  };
+}
+
+/** Chặn yêu cầu thay đổi trạng thái (POST/PUT/PATCH/DELETE) có Origin khác máy chủ (dùng lại sameOrigin). */
+export function requireSameOrigin(req, _res, next) {
+  if (MUTATING_METHODS.has(req.method) && !sameOrigin(req)) {
+    return next(new ApiError(403, 'FORBIDDEN', 'Origin không hợp lệ'));
+  }
+  next();
+}
+
+/** Middleware Express cho các API cốt lõi cần đăng nhập (state, history, led). */
 export function requireAuth({ config }) {
-  return (_req, _res, next) => {
+  return (req, _res, next) => {
     if (!config.authEnabled) return next();
-    // ID 8: kiểm tra phiên (cookie) → next() hoặc next(new ApiError(401, 'UNAUTHORIZED', …))
+    if (!req.auth?.user) {
+      return next(new ApiError(401, 'UNAUTHORIZED', 'Cần đăng nhập để tiếp tục'));
+    }
     next();
   };
 }
 
 /** Kiểm tra khi trình duyệt mở WebSocket (ws/server.js → authorize). */
-export function authorizeUpgrade({ config }) {
-  return (_req) => {
+export function authorizeUpgrade({ config, authService = null }) {
+  return (req) => {
     if (!config.authEnabled) return true;
-    // ID 8: đọc cookie phiên từ _req.headers.cookie, trả false nếu chưa đăng nhập
-    return true;
+    if (!authService) return false;
+    const token = readSessionToken(req);
+    return Boolean(token && authService.getSession(token));
   };
 }
 
-/**
- * Phiên hiện tại có phải của QUẢN TRỊ VIÊN không. Dùng cho các API quản lý (hiện: /api/telegram/*, xem
- * middleware/telegram-admin.js) khi AUTH_ENABLED=true.
- * ID 8: đọc cookie phiên từ req.headers.cookie, trả true khi tài khoản có vai trò admin.
- * Mặc định false (từ chối): chưa có đăng nhập thật thì không ai được coi là quản trị viên qua đường này.
- */
-export function isAdminSession(_req) {
-  return false;
+/** Phiên hiện tại có phải quản trị viên không (dùng bởi telegramAdminGuard khi AUTH_ENABLED=true). */
+export function isAdminSession(req) {
+  return req?.auth?.user?.role === 'admin';
 }

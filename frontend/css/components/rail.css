@@ -116,6 +116,7 @@
   font-size: var(--type-body-sm);
   font-weight: 500;
 }
+.ri-rail__logout[hidden] { display: none; }
 
 /* ---------- 768–1279: rail thu gọn 92 px — chỉ số + biểu tượng, ẩn chữ và logo ---------- */
 @media (max-width: 1279.98px) {

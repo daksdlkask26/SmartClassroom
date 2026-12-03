@@ -1,7 +1,7 @@
 // Nav/Rail (desktop, tablet): 8 ô + tên sản phẩm · 5 mục đánh số · tài khoản ở chân rail.
 import { esc, icon } from './dom.js';
 
-export function createRail(el, { routes, t }) {
+export function createRail(el, { routes, t, onLogout = null }) {
   el.innerHTML = `
     <a class="ri-rail__brand" href="/giam-sat" aria-label="${esc(t('app.name'))} · ${esc(t('nav.monitor'))}">
       <span class="ri-rail__mark" aria-hidden="true">${'<span></span>'.repeat(8)}</span>
@@ -26,7 +26,7 @@ export function createRail(el, { routes, t }) {
           <span class="ri-rail__sub">${esc(t('nav.account'))}</span>
         </span>
       </a>
-      <a class="ri-rail__logout" href="/dang-nhap" title="${esc(t('nav.logout'))}">
+      <a class="ri-rail__logout" href="/dang-nhap" title="${esc(t('nav.logout'))}" hidden>
         ${icon('log-out')}
         <span class="ri-rail__logout-text">${esc(t('nav.logout'))}</span>
       </a>
@@ -34,6 +34,14 @@ export function createRail(el, { routes, t }) {
 
   const links = [...el.querySelectorAll('[data-route]')];
   const userEl = el.querySelector('[data-user]');
+  const logoutEl = el.querySelector('.ri-rail__logout');
+
+  if (logoutEl && typeof onLogout === 'function') {
+    logoutEl.addEventListener('click', (e) => {
+      e.preventDefault();
+      onLogout();
+    });
+  }
 
   return {
     setActive(routeId) {
@@ -44,6 +52,9 @@ export function createRail(el, { routes, t }) {
     },
     setUser(username) {
       userEl.textContent = username || '—';
+    },
+    setLogoutVisible(visible) {
+      if (logoutEl) logoutEl.hidden = !visible;
     },
   };
 }

@@ -162,3 +162,34 @@ export function testLeds({ color, on }, config) {
   const count = config?.led?.count ?? 8;
   return { colors: Array(count).fill(on && color ? color : 'off'), blink: {} };
 }
+
+/**
+ * Lý do khóa điều khiển LED: 'disconnected' | 'offline' | 'stale' | 'connecting' | null (cho gửi).
+ * Dữ liệu cũ (stale), ngoại tuyến, mất WebSocket hoặc chưa rõ trạng thái đều khóa nút gửi.
+ */
+export function ledLockReason(s) {
+  if (s?.conn?.ws === 'closed') return 'disconnected';
+  if (s?.device?.online === false && s?.status === 'deviceOffline') return 'offline';
+  if (s?.conn?.ws !== 'open' || s?.device?.online !== true) return s?.device?.online === false ? 'offline' : 'connecting';
+  if (s?.status === 'stale') return 'stale';
+  if (s?.status && s.status !== 'online') return 'connecting';
+  return null;
+}
+
+/**
+ * Chế độ LED hiệu lực: khi thiết bị trực tuyến và báo device.ledMode khác null thì đó là nguồn sự thật
+ * (chế độ test là tạm thời, ESP32 khởi động lại sẽ về 'auto' dù state.led.mode từng là 'test');
+ * chỉ khi không có mới dùng state.led.mode, cuối cùng 'auto'.
+ */
+export function effectiveLedMode(led, device, fallback = 'auto') {
+  if (device?.online === true && device?.ledMode != null) return device.ledMode;
+  return led?.mode ?? device?.ledMode ?? fallback;
+}
+
+/**
+ * Đối chiếu trạng thái lệnh đã gửi (state.led) với chế độ thiết bị báo (device.ledMode).
+ */
+export function effectiveLedState(led, device, fallbackPalette) {
+  const mode = effectiveLedMode(led, device);
+  return { mode, palette: led?.palette ?? fallbackPalette, test: mode === 'test' ? (led?.test ?? null) : null };
+}

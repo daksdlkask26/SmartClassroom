@@ -170,6 +170,8 @@ export function loadConfig({ env = process.env, contract = readContract() } = {}
     historyProvider: str(env, 'HISTORY_PROVIDER', 'memory'),
     historySeedHours: intInRange(env, 'HISTORY_SEED_HOURS', 0, 0, 24 * 7),
     authEnabled: bool(env, 'AUTH_ENABLED', false),
+    authSessionTtlS: intInRange(env, 'AUTH_SESSION_TTL_S', 7200, 1, 86400 * 30),
+    authCookieSecure: bool(env, 'AUTH_COOKIE_SECURE', false),
     // In mỗi bản tin ra log ở mức info (mặc định bật khi giả lập; npm run dev tắt vì giả lập đã in)
     logReadings: bool(env, 'LOG_READINGS', str(env, 'MODE', 'sim').toLowerCase() === 'sim'),
     pluginsDisabled: str(env, 'PLUGINS_DISABLED', '')
@@ -198,6 +200,8 @@ export function describeConfig(cfg) {
     historyProvider: cfg.historyProvider,
     historySeedHours: cfg.historySeedHours,
     authEnabled: cfg.authEnabled,
+    authSessionTtlS: cfg.authSessionTtlS,
+    authCookieSecure: cfg.authCookieSecure,
     pluginsDisabled: cfg.pluginsDisabled,
     dataDir: cfg.dataDir,
     contractVersion: cfg.contract.contractVersion,
