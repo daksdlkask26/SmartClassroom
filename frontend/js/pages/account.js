@@ -1,5 +1,5 @@
-// Tài khoản & phiên — trang tạm (DK-14 / MB-14, phần đăng nhập thuộc ID 8). Hiện người dùng của phiên hiện tại
-// và chọn giao diện "Theo hệ điều hành / Sáng · Body / Tối · Lid" (DECISIONS D10, thuộc ID 9).
+// Tài khoản & phiên (DK-14 / MB-14). Hiện người dùng của phiên hiện tại
+// và chọn giao diện "Sáng · Body / Tối · Lid" (mặc định Sáng, DECISIONS mục 9).
 import { esc, icon, setText } from '../components/dom.js';
 import { onThemeChange, setThemePref, themePref, THEME_PREFS } from '../core/theme.js';
 import { pageHead, wipPanel } from './_shared.js';
@@ -11,9 +11,7 @@ function themePanel(t) {
     <label class="ri-themeopt">
       <input class="ri-themeopt__input" type="radio" name="theme" value="${p}">
       <span class="ri-themeopt__sample ri-themeopt__sample--${p}" aria-hidden="true">
-        ${p === 'system'
-          ? '<span class="ri-themeopt__half--body"><i></i></span><span class="ri-themeopt__half--lid"><i></i></span>'
-          : `<span class="ri-themeopt__half--${p}"><i></i></span>`}
+        <span class="ri-themeopt__half--${p}"><i></i></span>
       </span>
       <span class="ri-themeopt__text">
         <span class="ri-themeopt__name">${esc(t(`account.theme.${p}`))}</span>
@@ -54,8 +52,8 @@ export default {
     const nowEl = el.querySelector('[data-theme-now]');
     const sync = (pref) => {
       for (const input of el.querySelectorAll('input[name="theme"]')) input.checked = input.value === pref;
-      const theme = t(`account.theme.${document.documentElement.dataset.theme === 'lid' ? 'lid' : 'body'}`);
-      setText(nowEl, t(pref === 'system' ? 'account.theme.nowSystem' : 'account.theme.now', { theme }));
+      const theme = t(`account.theme.${pref === 'lid' ? 'lid' : 'body'}`);
+      setText(nowEl, t('account.theme.now', { theme }));
     };
     el.querySelector('.ri-themeopts').addEventListener('change', (e) => {
       if (e.target.name === 'theme') setThemePref(e.target.value);

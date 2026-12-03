@@ -46,10 +46,13 @@ Bấm phím trong cửa sổ đang chạy `npm run dev`:
 Tham số thêm:
 
 ```bash
+npm run dev -- --no-auth               # tắt đăng nhập (AUTH_ENABLED=false) để chạy như cũ
 npm run dev -- --scenario humid-high   # bắt đầu luôn ở một kịch bản
 npm run dev -- --interval 30           # đúng chu kỳ thật của ESP32
 npm run dev -- --no-levels             # không gửi `levels`, thử backend tự tính mức
 ```
+
+> Lưu ý: `npm run dev` mặc định bật `AUTH_ENABLED=true` (dùng `node:sqlite` có sẵn trong Node). Trên Node 22 có thể thấy cảnh báo `ExperimentalWarning: SQLite is an experimental feature` — đây là cảnh báo bình thường của Node cho module tích hợp, không phải lỗi.
 
 ### Chạy tách từng phần
 
@@ -88,7 +91,9 @@ Mọi biến đều có mặc định, xem chú thích trong [`.env.example`](.e
 | `TELEGRAM_BOT_USERNAME` | trống | Tên bot, không có `@` (bắt buộc khi có token). Công khai: trang Telegram của website hiện tên này và nút mở bot |
 | `TELEGRAM_ALLOWED_CHAT_IDS` | trống | Chat ID được dùng bot, cách nhau bằng dấu phẩy. Trống = ai tìm thấy bot cũng dùng được |
 | `HISTORY_SEED_HOURS` | `0` | Chỉ với `sim` + `memory`: gieo sẵn N giờ dữ liệu giả |
-| `AUTH_ENABLED` | `false` | Đăng nhập (ID 8). `false` = không chặn |
+| `AUTH_ENABLED` | `false` | Đăng nhập (ID 8). `false` = không chặn (`npm run dev` tự bật `true`, tắt bằng `--no-auth`) |
+| `AUTH_SESSION_TTL_S` | `7200` | Thời hạn phiên đăng nhập (giây, mặc định 2 giờ) |
+| `AUTH_COOKIE_SECURE` | `false` | Đặt `true` khi chạy qua HTTPS; giữ `false` khi demo HTTP trong LAN |
 | `PLUGINS_DISABLED` | trống | Tắt plugin theo tên file, ví dụ `firestore,telegram` |
 | `DATA_DIR` | `data` | Thư mục dữ liệu lúc chạy, tính từ `server/` (đã ignore). Gồm `led-<MODE>-<DEVICE_ID>.json` (bảng màu LED gửi gần nhất, để khởi động lại backend vẫn hiện đúng bảng ESP32 đang dùng) và `telegram-<MODE>-<DEVICE_ID>.json` (người nhận cảnh báo, giờ cảnh báo gần nhất; có chat ID nên **không commit**) |
 | `LOG_LEVEL` | `info` | `error` · `warn` · `info` · `debug` |
@@ -179,6 +184,18 @@ node tools/verify-web.cjs --url http://localhost:3000  # dùng backend đang ch�
 ```
 
 Kiểm 7 trang ở 320 · 390 · 768 · 1280 · 1440 · 1920 px, cả hai chủ đề: không cuộn ngang, không tràn panel, tương phản chữ ≥ 4,5:1, chọn chủ đề, Tab + vòng focus, Enter / Space / Esc trên trang Đèn LED, `prefers-reduced-motion`, vùng bấm ≥ 44 px ở 390 px, thanh trạng thái Trực tuyến → Ngoại tuyến (LWT) → Mất kết nối, và không có lỗi JS. Có lỗi thì thoát mã 1.
+
+### Kiểm thử E2E trình duyệt cho Đèn LED (`tools/verify-led-e2e.mjs`)
+
+Cần Chrome trên máy (đặt `CHROME_PATH` nếu không ở chỗ mặc định). Chạy từ thư mục gốc repo (tự dựng broker, `sim-esp32.js` 8 bóng và backend ở `AUTH_ENABLED=false` trên cổng riêng, xong tự dọn):
+
+```bash
+node tools/verify-led-e2e.mjs --help
+node tools/verify-led-e2e.mjs
+node tools/verify-led-e2e.mjs --port 3115 --broker-port 1895
+```
+
+Kiểm 5 kịch bản trên 2 tab Chrome thật: nháp / Hủy / Khôi phục mặc định / cảnh báo trùng màu (vẫn cho Áp dụng), chống bấm gửi liên tiếp & đồng bộ tab thứ 2 qua WebSocket, Kiểm tra đèn 8 bóng bật/tắt → Về tự động khớp `sim-esp32.js`, giữ nháp khi gặp lỗi `409/422/503/401`, và hủy request an toàn khi đổi trang giữa chừng (0 lỗi console). Có lỗi thì thoát mã 1.
 
 ---
 

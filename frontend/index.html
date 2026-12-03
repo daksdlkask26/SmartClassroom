@@ -1,17 +1,18 @@
 <!doctype html>
-<!-- data-theme do script đầu <head> đặt: "body" (sáng) hoặc "lid" (tối), theo lựa chọn ở trang Tài khoản hoặc theo hệ điều hành. -->
+<!-- data-theme do script đầu <head> đặt: mặc định "body" (sáng), chỉ đổi sang "lid" (tối) khi người dùng chọn ở trang Tài khoản (trang xác thực luôn Sáng). -->
 <html lang="vi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <script>
-    // Áp chủ đề trước khi vẽ để không chớp sáng (bản rút gọn của js/core/theme.js → resolveTheme; sửa thì sửa cả hai)
+    // Áp chủ đề trước khi vẽ để không chớp sáng (bản rút gọn của js/core/theme.js → resolveTheme; sửa thì sửa cả hai).
+    // Mặc định luôn là Sáng ("body"); trang đăng nhập / đăng ký luôn hiển thị Sáng.
     (function () {
       var p = null;
       try { p = localStorage.getItem('sc.theme'); } catch (e) {}
-      var dark = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches;
-      document.documentElement.setAttribute('data-theme', p === 'body' || p === 'lid' ? p : (dark ? 'lid' : 'body'));
+      var isAuth = /^\/(dang-nhap|dang-ky)(\/|$)/.test(location.pathname);
+      document.documentElement.setAttribute('data-theme', !isAuth && p === 'lid' ? 'lid' : 'body');
     })();
   </script>
   <title>Smart Classroom</title>
@@ -40,6 +41,7 @@
   <link rel="stylesheet" href="/css/pages/telegram.css">
   <link rel="stylesheet" href="/css/pages/led.css">
   <link rel="stylesheet" href="/css/pages/account.css">
+  <link rel="stylesheet" href="/css/pages/auth.css">
   <script type="module" src="/js/main.js"></script>
 </head>
 <body>

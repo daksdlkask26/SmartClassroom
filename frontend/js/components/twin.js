@@ -45,7 +45,27 @@ function dimH(y, x1, x2, label) {
     </g>`;
 }
 
-export function twinSvg(t) {
+export function twinSvg(t, { compact = false } = {}) {
+  // Cửa sổ LED ở giữa mặt trước: 8 ô 15 × 35, bước 19,3 (đo trên dk04)
+  if (compact) {
+    const cx = 2;
+    const cy = 28;
+    const winX = cx + 82, winY = cy + 46, winW = 166, winH = 53;
+    let leds = '';
+    for (let n = 1; n <= 8; n++) {
+      leds += `<rect class="ri-twin__led" data-n="${n}" x="${(winX + 8 + (n - 1) * 19.3).toFixed(1)}" y="${winY + 9}" width="15" height="35"/>`;
+    }
+    return `
+      <svg class="ri-twin ri-twin--compact" viewBox="0 0 388 176" role="img" aria-label="${esc(t('auth.twin.compactAria'))}" focusable="false">
+        <text class="ri-twin__caption" x="${cx}" y="14" dominant-baseline="middle">${esc(t('auth.twin.compactFace'))}</text>
+        <rect class="ri-twin__body ri-twin__front" x="${cx}" y="${cy}" width="${W}" height="${FRONT_H}"/>
+        <rect class="ri-twin__rim" x="${cx}" y="${cy}" width="${W}" height="6"/>
+        <rect class="ri-twin__window" x="${winX}" y="${winY}" width="${winW}" height="${winH}"/>
+        ${leds}
+        ${key(winX + winW + 10, winY + 17, 'D', true)}
+      </svg>`;
+  }
+
   const screws = [[X + 14, Y + 13], [X + W - 14, Y + 13], [X + 14, Y + TOP_H - 15], [X + W - 14, Y + TOP_H - 15]]
     .map(([cx, cy]) => `<g class="ri-twin__screw"><circle cx="${cx}" cy="${cy}" r="6"/><circle cx="${cx}" cy="${cy}" r="1.5"/></g>`).join('');
 

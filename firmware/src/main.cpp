@@ -1,8 +1,9 @@
 // Firmware ESP32: khung chung của nhóm. File này chỉ điều phối: nối WiFi, MQTT TLS tới HiveMQ,
-// gọi từng module cảm biến rồi ghép bản tin. Logic của từng thiết bị nằm trong file riêng:
+// đọc cảm biến định kỳ, cập nhật thanh LED cục bộ (độc lập mạng) rồi ghép bản tin telemetry.
+// Logic của từng thiết bị nằm trong file riêng:
 //   - dht22_sensor.*   Thành (ID 1)
 //   - mq135_sensor.*   Tuấn  (ID 2), phần toán ở mq135_algorithm.*
-//   - led_strip.*      Uy    (ID 3)
+//   - led_strip.*      Uy    (ID 3), phần logic thuần ở led_logic.*
 // Các module không gọi nhau: main.cpp đọc cảm biến rồi truyền kết quả sang module cần dùng.
 // Định dạng bản tin theo contract/README.md mục 2. Hằng số theo contract/system.json.
 // ID 10 (Thành) sẽ thay WiFi viết cứng trong secrets.h bằng WiFiManager.
@@ -12,6 +13,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -36,10 +38,13 @@ namespace {
 
 constexpr char kFirmwareVersion[] = "0.1.0";
 constexpr char kDeviceId[] = "sc-01";
-constexpr unsigned long kTelemetryIntervalMs = 30UL * 1000UL; // timing.intervalS
-constexpr unsigned long kFirstTelemetryDelayMs = 3000UL;      // DHT22 cần vài giây sau khi cấp nguồn
+constexpr unsigned long kSensorIntervalMs = 5UL * 1000UL;       // Nhịp đọc cảm biến cục bộ cho LED (độc lập publish)
+constexpr unsigned long kFirstSensorReadDelayMs = 2500UL;       // DHT22 cần ~2 giây sau khi cấp nguồn
+constexpr unsigned long kTelemetryIntervalMs = 30UL * 1000UL;   // timing.intervalS
+constexpr unsigned long kFirstTelemetryDelayMs = 3000UL;
 constexpr unsigned long kWifiRetryMs = 20UL * 1000UL;
-constexpr unsigned long kMqttRetryMs = 5UL * 1000UL;
+constexpr unsigned long kMqttRetryMinMs = 5UL * 1000UL;         // Backoff nối lại MQTT khi mất mạng: 5s -> 10s -> ... -> 60s
+constexpr unsigned long kMqttRetryMaxMs = 60UL * 1000UL;
 constexpr unsigned long kNtpWaitMs = 10UL * 1000UL;
 constexpr time_t kMinValidEpoch = 1700000000; // 2023: coi như đã đồng bộ giờ
 constexpr uint16_t kMqttBufferBytes = 512;    // mặc định 256 làm rơi bản tin (contract mục 7)
@@ -55,17 +60,44 @@ char ledCmdTopic[64];
 char clientId[32];
 char bootId[9];
 
+// Khởi tạo chưa hợp lệ cho tới lần đọc thật đầu tiên (không tô xanh giả).
+sc::Readings latestReadings{{false, 0.0f, 0.0f}, {false, 0, "warming"}};
+bool hasReadSensors = false;
+
 uint32_t seq = 0;
+unsigned long nextSensorReadAt = 0;
 unsigned long nextTelemetryAt = 0;
 unsigned long lastWifiAttemptAt = 0;
 unsigned long lastMqttAttemptAt = 0;
+unsigned long mqttRetryDelayMs = kMqttRetryMinMs;
 bool ntpStarted = false;
 unsigned long ntpStartedAt = 0;
 bool mqttWasConnected = false;
+bool wifiWasConnected = false;
+bool statusDirty = false;
+
+bool isDue(unsigned long now, unsigned long target) {
+    return static_cast<long>(now - target) >= 0;
+}
+
+void jsonLevel(led_logic::Level level, char* out, size_t outSize) {
+    const char* name = led_logic::levelName(level);
+    if (name == nullptr) {
+        std::snprintf(out, outSize, "null");
+    } else {
+        std::snprintf(out, outSize, "\"%s\"", name);
+    }
+}
 
 void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
-    if (std::strcmp(topic, ledCmdTopic) == 0) {
-        led_strip::handleCommand(payload, length);
+    if (std::strcmp(topic, ledCmdTopic) != 0) {
+        return;
+    }
+    const char* prevMode = led_strip::mode();
+    led_strip::handleCommand(payload, length);
+    // Đánh dấu gửi lại status.ledMode ở vòng loop() kế tiếp (tránh publish lồng trong callback).
+    if (std::strcmp(prevMode, led_strip::mode()) != 0) {
+        statusDirty = true;
     }
 }
 
@@ -97,11 +129,22 @@ void buildIdentifiers() {
     std::snprintf(bootId, sizeof bootId, "%08lx", static_cast<unsigned long>(esp_random()));
 }
 
-void ensureWifi() {
+void ensureWifi(unsigned long now) {
     if (WiFi.status() == WL_CONNECTED) {
+        if (!wifiWasConnected) {
+            wifiWasConnected = true;
+            mqttRetryDelayMs = kMqttRetryMinMs;
+            Serial.printf("[wifi] đã kết nối \"%s\"\n", WiFi.SSID().c_str());
+        }
         return;
     }
-    const unsigned long now = millis();
+    if (wifiWasConnected) {
+        wifiWasConnected = false;
+        Serial.println("[wifi] mất kết nối");
+    }
+    if (secrets::wifiSsid[0] == '\0') {
+        return;
+    }
     if (lastWifiAttemptAt != 0 && now - lastWifiAttemptAt < kWifiRetryMs) {
         return;
     }
@@ -112,15 +155,18 @@ void ensureWifi() {
 }
 
 // Chứng chỉ TLS có ngày hiệu lực, nên cần giờ đúng trước khi bắt tay với broker.
-bool ensureTime() {
+bool ensureTime(unsigned long now) {
     if (timeIsSynced()) {
         return true;
     }
     if (!ntpStarted) {
         configTime(0, 0, "pool.ntp.org", "time.google.com");
         ntpStarted = true;
-        ntpStartedAt = millis();
+        ntpStartedAt = now;
         Serial.println("[ntp] đang đồng bộ giờ...");
+    } else if (now - ntpStartedAt > kNtpWaitMs) {
+        Serial.println("[ntp] chưa có giờ, kiểm tra mạng có ra Internet không");
+        ntpStartedAt = now;
     }
     return false;
 }
@@ -128,7 +174,7 @@ bool ensureTime() {
 bool publishStatusOnline() {
     char ssid[80];
     jsonEscape(WiFi.SSID().c_str(), ssid, sizeof ssid);
-    char payload[256];
+    char payload[320];
     const int n = std::snprintf(payload, sizeof payload,
                                 "{\"v\":1,\"online\":true,\"fw\":\"%s\",\"intervalS\":%lu,"
                                 "\"ssid\":\"%s\",\"rssi\":%d,\"ledMode\":\"%s\"}",
@@ -155,11 +201,14 @@ bool connectMqtt() {
     mqtt.subscribe(ledCmdTopic, 1);
     if (!publishStatusOnline()) {
         Serial.println("[mqtt] gửi status thất bại");
+        statusDirty = true;
+    } else {
+        statusDirty = false;
     }
     return true;
 }
 
-void ensureMqtt() {
+void ensureMqtt(unsigned long now) {
     if (mqtt.connected()) {
         return;
     }
@@ -171,33 +220,54 @@ void ensureMqtt() {
     if (secrets::mqttHost[0] == '\0' || mq135_sensor::isCalibrating()) {
         return;
     }
-    const unsigned long now = millis();
-    if (lastMqttAttemptAt != 0 && now - lastMqttAttemptAt < kMqttRetryMs) {
+    if (lastMqttAttemptAt != 0 && now - lastMqttAttemptAt < mqttRetryDelayMs) {
         return;
     }
     lastMqttAttemptAt = now == 0 ? 1 : now;
     if (connectMqtt()) {
         mqttWasConnected = true;
+        mqttRetryDelayMs = kMqttRetryMinMs;
         nextTelemetryAt = millis() + kFirstTelemetryDelayMs;
+    } else {
+        // Giãn dần chu kỳ thử lại (tối đa 60 giây) để tránh chặn nháy LED khi mất Internet.
+        mqttRetryDelayMs = (mqttRetryDelayMs >= kMqttRetryMaxMs / 2)
+            ? kMqttRetryMaxMs
+            : (mqttRetryDelayMs * 2);
     }
 }
 
-void publishTelemetry() {
-    sc::Readings readings;
-    readings.dht22 = dht22_sensor::read();
-    readings.co2 = mq135_sensor::read();
-    led_strip::update(readings);
-
-    const bool dhtOk = readings.dht22.ok;
-    const sc::Co2Reading& co2 = readings.co2;
-
-    char temperatureText[12] = "null";
-    char humidityText[12] = "null";
-    if (dhtOk) {
-        std::snprintf(temperatureText, sizeof temperatureText, "%.1f", readings.dht22.temperature);
-        std::snprintf(humidityText, sizeof humidityText, "%.1f", readings.dht22.humidity);
+void updateNetwork(unsigned long now) {
+    ensureWifi(now);
+    if (WiFi.status() != WL_CONNECTED) {
+        return;
     }
-    char co2Text[12] = "null";
+    if (!ensureTime(now)) {
+        return;
+    }
+    ensureMqtt(now);
+}
+
+void sampleSensors() {
+    latestReadings.dht22 = dht22_sensor::read();
+    latestReadings.co2 = mq135_sensor::read();
+    hasReadSensors = true;
+    led_strip::update(latestReadings);
+}
+
+void publishTelemetry() {
+    const bool dhtOk = latestReadings.dht22.ok;
+    const sc::Co2Reading& co2 = latestReadings.co2;
+    const led_logic::Levels lvs = led_strip::levels();
+
+    char temperatureText[16] = "null";
+    char humidityText[16] = "null";
+    if (dhtOk && std::isfinite(latestReadings.dht22.temperature)) {
+        std::snprintf(temperatureText, sizeof temperatureText, "%.1f", latestReadings.dht22.temperature);
+    }
+    if (dhtOk && std::isfinite(latestReadings.dht22.humidity)) {
+        std::snprintf(humidityText, sizeof humidityText, "%.1f", latestReadings.dht22.humidity);
+    }
+    char co2Text[16] = "null";
     if (co2.ok) {
         std::snprintf(co2Text, sizeof co2Text, "%d", co2.ppm);
     }
@@ -206,14 +276,26 @@ void publishTelemetry() {
         std::snprintf(tsField, sizeof tsField, ",\"ts\":%lld", static_cast<long long>(time(nullptr)));
     }
 
-    char payload[256];
+    char tempLevelText[16];
+    char humLevelText[16];
+    char co2LevelText[16];
+    jsonLevel(lvs.temperature, tempLevelText, sizeof tempLevelText);
+    jsonLevel(lvs.humidity, humLevelText, sizeof humLevelText);
+    jsonLevel(lvs.co2, co2LevelText, sizeof co2LevelText);
+
+    // Nới bộ đệm cục bộ (448 < kMqttBufferBytes = 512) để đủ chỗ cho trường levels và ts.
+    char payload[448];
     const int n = std::snprintf(
         payload, sizeof payload,
         "{\"v\":1,\"seq\":%lu,\"bootId\":\"%s\",\"uptimeS\":%lu,"
         "\"temperature\":%s,\"humidity\":%s,\"co2\":%s,"
-        "\"sensors\":{\"dht22\":\"%s\",\"mq135\":\"%s\"}%s}",
-        static_cast<unsigned long>(seq), bootId, millis() / 1000UL, temperatureText, humidityText,
-        co2Text, dhtOk ? "ok" : "error", co2.state, tsField);
+        "\"sensors\":{\"dht22\":\"%s\",\"mq135\":\"%s\"},"
+        "\"levels\":{\"temperature\":%s,\"humidity\":%s,\"co2\":%s}%s}",
+        static_cast<unsigned long>(seq), bootId, millis() / 1000UL,
+        temperatureText, humidityText, co2Text,
+        dhtOk ? "ok" : "error", co2.state ? co2.state : "error",
+        tempLevelText, humLevelText, co2LevelText,
+        tsField);
     if (n <= 0 || static_cast<size_t>(n) >= sizeof payload) {
         Serial.println("[telemetry] bản tin quá dài, bỏ qua");
         return;
@@ -243,40 +325,44 @@ void setup() {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     secureClient.setCACert(tls::rootCa);
-    secureClient.setHandshakeTimeout(10);
+    secureClient.setHandshakeTimeout(5);
     mqtt.setServer(secrets::mqttHost, secrets::mqttPort);
     mqtt.setBufferSize(kMqttBufferBytes);
     mqtt.setKeepAlive(60);
     mqtt.setSocketTimeout(5);
     mqtt.setCallback(onMqttMessage);
+
+    const unsigned long now = millis();
+    nextSensorReadAt = now + kFirstSensorReadDelayMs;
+    nextTelemetryAt = now + kFirstTelemetryDelayMs;
 }
 
 void loop() {
+    const unsigned long now = millis();
+
+    // 1. Nhịp cục bộ: luôn chạy đều dù mất WiFi, NTP hay MQTT.
     mq135_sensor::update();
-    ensureWifi();
-    if (WiFi.status() != WL_CONNECTED) {
-        delay(50);
-        return;
+    if (isDue(now, nextSensorReadAt)) {
+        sampleSensors();
+        nextSensorReadAt = now + kSensorIntervalMs;
     }
+    led_strip::tick();
 
-    if (!ensureTime()) {
-        if (millis() - ntpStartedAt > kNtpWaitMs) {
-            Serial.println("[ntp] chưa có giờ, kiểm tra mạng có ra Internet không");
-            ntpStartedAt = millis();
+    // 2. Nhịp mạng & publish: lỗi mạng chỉ hoãn gửi bản tin, không chặn cảm biến và LED.
+    updateNetwork(now);
+    const bool online = (WiFi.status() == WL_CONNECTED) && mqtt.connected();
+    led_strip::setNetworkConnected(online);
+
+    if (online) {
+        mqtt.loop();
+        if (statusDirty && publishStatusOnline()) {
+            statusDirty = false;
         }
-        delay(200);
-        return;
+        if (hasReadSensors && isDue(now, nextTelemetryAt)) {
+            publishTelemetry();
+            nextTelemetryAt = now + kTelemetryIntervalMs;
+        }
     }
 
-    ensureMqtt();
-    if (!mqtt.connected()) {
-        delay(20);
-        return;
-    }
-    mqtt.loop();
-
-    if (static_cast<long>(millis() - nextTelemetryAt) >= 0) {
-        publishTelemetry();
-        nextTelemetryAt = millis() + kTelemetryIntervalMs;
-    }
+    delay(10);
 }

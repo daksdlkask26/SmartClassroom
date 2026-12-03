@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Chạy cả bộ giả lập trong MỘT cửa sổ: broker cục bộ + backend (tự khởi động lại khi sửa code) + giả lập ESP32.
 //
-//   npm run dev                       giả lập gửi mỗi 5 giây, gieo sẵn 24 giờ lịch sử
+//   npm run dev                       chạy kèm đăng nhập (AUTH_ENABLED=true), gửi mỗi 5 giây, gieo 24 giờ lịch sử
+//   npm run dev -- --no-auth          tắt đăng nhập (AUTH_ENABLED=false) để chạy như cũ
 //   npm run dev -- --interval 30      đúng chu kỳ thật
 //   npm run dev -- --scenario humid-high
 //
@@ -19,7 +20,9 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BROKER_PORT = Number(process.env.BROKER_PORT ?? 1883);
 const HTTP_PORT = Number(process.env.PORT ?? 3000);
-const simArgs = process.argv.slice(2);
+const rawArgs = process.argv.slice(2);
+const noAuth = rawArgs.includes('--no-auth');
+const simArgs = rawArgs.filter((a) => a !== '--no-auth');
 if (!simArgs.includes('--interval')) simArgs.push('--interval', '5');
 
 const color = process.stdout.isTTY ? (c, s) => `\x1b[${c}m${s}\x1b[0m` : (_c, s) => s;
@@ -105,13 +108,14 @@ async function main() {
     MQTT_PASS: '',
     HISTORY_PROVIDER: process.env.HISTORY_PROVIDER ?? 'memory',
     HISTORY_SEED_HOURS: process.env.HISTORY_SEED_HOURS ?? '24',
+    AUTH_ENABLED: noAuth ? 'false' : 'true',
     LOG_READINGS: 'false',
   });
   await waitFor(async () => {
     try { return (await fetch(`http://localhost:${HTTP_PORT}/api/health`)).ok; } catch { return false; }
   }, 'backend');
 
-  console.log(color('1', `\n  Giao diện: http://localhost:${HTTP_PORT}\n`));
+  console.log(color('1', `\n  Giao diện: http://localhost:${HTTP_PORT} (${noAuth ? 'AUTH_ENABLED=false' : 'AUTH_ENABLED=true'})\n`));
 
   // Giả lập chạy trực tiếp trong cửa sổ này để nhận phím
   const sim = spawn(process.execPath, ['scripts/sim-esp32.js', ...simArgs, '--url', `mqtt://localhost:${BROKER_PORT}`], {

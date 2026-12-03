@@ -15,6 +15,7 @@ import mqtt from 'mqtt';
 import { loadConfig, loadEnvFile, readContract } from '../src/config.js';
 import { computeLevels } from '../src/core/levels.js';
 import { BAD_PAYLOADS, SCENARIOS, createSimDevice } from './sim/device.js';
+import { drawLeds as formatLeds } from './sim/led-display.js';
 
 const contract = readContract();
 const { values: args } = parseArgs({
@@ -67,12 +68,6 @@ sim.setScenario(SCENARIOS[args.scenario] && !['pause', 'offline', 'bad', 'burst'
 
 // ---------- Hiển thị ----------
 const tty = process.stdout.isTTY;
-const swatch = (hex) => {
-  if (!hex) return tty ? '\x1b[2m░░\x1b[0m' : '░░';
-  if (!tty) return '██';
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  return `\x1b[48;2;${r};${g};${b}m  \x1b[0m`;
-};
 const time = () => new Date().toLocaleTimeString('vi-VN', { hour12: false });
 const say = (msg) => console.log(`${time()}  ${msg}`);
 
@@ -80,20 +75,7 @@ let led = { mode: 'auto', palette: structuredClone(contract.led.defaultPalette),
 let lastLevels = { temperature: null, humidity: null, co2: null };
 
 function drawLeds() {
-  const sys = [contract.led.systemColors.run, client?.connected ? contract.led.systemColors.net : null];
-  let cells;
-  if (led.mode === 'test') {
-    cells = Array(6).fill(led.test?.on ? led.test.color : null);
-  } else {
-    const order = contract.led.levelOrder;
-    cells = ['temperature', 'humidity', 'co2'].flatMap((m) => {
-      const lv = lastLevels[m];
-      const c = lv ? led.palette[m][order.indexOf(lv)] : null; // null = nháy trắng (lỗi / làm nóng / chưa có số)
-      return [c, c];
-    });
-  }
-  const all = [...sys, ...cells].map(swatch);
-  return `${all[0]}${all[1]}  ${all[2]}${all[3]}  ${all[4]}${all[5]}  ${all[6]}${all[7]}  (${led.mode === 'test' ? 'KIỂM TRA ĐÈN' : 'tự động'})`;
+  return formatLeds({ contract, led, lastLevels, connected: Boolean(client?.connected), tty });
 }
 
 function printHelp() {

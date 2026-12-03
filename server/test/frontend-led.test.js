@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   parseHex, colorName, colorLabel, samePalette, sentPalette, paletteDiff, diffSummary, duplicateLevels,
-  bandText, scaleSegments, valuePercent, previewLeds, testLeds,
+  bandText, scaleSegments, valuePercent, previewLeds, testLeds, ledLockReason, effectiveLedMode, effectiveLedState,
 } from '../../frontend/js/core/led-editor.js';
 import { setStrings, t } from '../../frontend/js/core/i18n.js';
 
@@ -95,4 +95,57 @@ test('LED: xem trước dùng bản nháp; cặp đang sửa hiện màu của m
 test('LED: Kiểm tra đèn — cả thanh một màu, Tắt → bóng tắt', () => {
   assert.deepEqual(testLeds({ color: '#FF7A00', on: true }, config).colors, Array(8).fill('#FF7A00'));
   assert.deepEqual(testLeds({ color: '#FF7A00', on: false }, config).colors, Array(8).fill('off'));
+});
+
+test('LED: khóa điều khiển khi mất kết nối, ngoại tuyến, dữ liệu cũ hoặc chưa rõ; chỉ mở khi trực tuyến', () => {
+  assert.equal(ledLockReason({ conn: { ws: 'closed' }, device: { online: true }, status: 'disconnected' }), 'disconnected');
+  assert.equal(ledLockReason({ conn: { ws: 'open' }, device: { online: false }, status: 'deviceOffline' }), 'offline');
+  assert.equal(ledLockReason({ conn: { ws: 'open' }, device: { online: true }, status: 'stale' }), 'stale');
+  assert.equal(ledLockReason({ conn: { ws: 'open' }, device: { online: true }, status: 'connecting' }), 'connecting');
+  assert.equal(ledLockReason({ conn: { ws: 'connecting' }, device: { online: false }, status: 'connecting' }), 'offline');
+  assert.equal(ledLockReason({ conn: { ws: 'open' }, device: { online: true }, status: 'online' }), null);
+});
+
+test('LED: đối chiếu state.led với device.ledMode (ưu tiên device.ledMode khi thiết bị online)', () => {
+  const custom = { ...DEFAULT, humidity: ['#22E05A', '#FF7A00', '#FF2A2A'] };
+  // ESP32 khởi động lại về 'auto' trong khi state.led.mode vẫn đang là 'test' → UI phải hiện 'auto'
+  assert.equal(
+    effectiveLedMode({ mode: 'test', palette: custom, test: { on: true, color: '#00C9B7' } }, { online: true, ledMode: 'auto' }),
+    'auto',
+  );
+  assert.deepEqual(
+    effectiveLedState({ mode: 'test', palette: custom, test: { on: true, color: '#00C9B7' } }, { online: true, ledMode: 'auto' }, DEFAULT),
+    { mode: 'auto', palette: custom, test: null },
+  );
+  // Thiết bị online báo 'test' (kể cả sau restart backend khi state.led.mode là null) → theo device.ledMode
+  assert.deepEqual(
+    effectiveLedState({ mode: null, palette: custom, test: null }, { online: true, ledMode: 'test' }, DEFAULT),
+    { mode: 'test', palette: custom, test: null },
+  );
+  // Thiết bị chưa online hoặc chưa báo ledMode → lùi về state.led.mode, cuối cùng 'auto'
+  assert.equal(
+    effectiveLedMode({ mode: 'test', palette: custom, test: { on: true, color: '#00C9B7' } }, { online: false, ledMode: 'auto' }),
+    'test',
+  );
+  assert.equal(
+    effectiveLedMode({ mode: 'test', palette: custom, test: { on: true, color: '#00C9B7' } }, { online: true, ledMode: null }),
+    'test',
+  );
+  assert.deepEqual(
+    effectiveLedState(null, null, DEFAULT),
+    { mode: 'auto', palette: DEFAULT, test: null },
+  );
+});
+
+test('LED: chuỗi UI chỉ khẳng định "đã gửi", không nói "đèn đã đổi/lưu flash", và giải thích LED tự chạy', () => {
+  for (const key of ['led.toast.palette', 'led.toast.test', 'led.toast.auto', 'led.draft.sent']) {
+    const s = t(key, { time: '10:00' });
+    assert.match(s, /Đã gửi/i, key);
+    assert.doesNotMatch(s, /đã đổi|đã lưu flash/i, key);
+  }
+  assert.match(t('led.toast.body', { time: '10:00' }), /không gửi xác nhận/i);
+  assert.match(t('led.offline.body'), /tự đổi màu/i);
+  assert.ok(t('led.lock.stale').includes('Dữ liệu cũ'));
+  assert.ok(t('led.stale.title').includes('Dữ liệu cũ'));
+  assert.ok(t('led.err.UNAUTHORIZED').includes('Bản nháp'));
 });

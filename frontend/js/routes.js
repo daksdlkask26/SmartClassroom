@@ -8,7 +8,8 @@ export const routes = [
   { path: '/telegram',  id: 'telegram', num: '04', icon: 'send',       navKey: 'nav.telegram', titleKey: 'page.telegram.title', load: () => import('./pages/telegram.js') },
   { path: '/thiet-bi',  id: 'device',   num: '05', icon: 'box',        navKey: 'nav.device',   titleKey: 'page.device.title',   load: () => import('./pages/device.js'), more: true },
   { path: '/tai-khoan', id: 'account',                icon: 'user',       navKey: 'nav.account',  titleKey: 'page.account.title',  load: () => import('./pages/account.js'), more: true },
-  { path: '/dang-nhap', id: 'login',                                                           titleKey: 'page.login.title',    load: () => import('./pages/login.js') },
+  { path: '/dang-nhap', id: 'login',                                                           titleKey: 'page.login.title',    load: () => import('./pages/login.js'), authShell: true },
+  { path: '/dang-ky',   id: 'register',                                                        titleKey: 'page.register.title', load: () => import('./pages/register.js'), authShell: true },
 ];
 
 export const redirects = { '/': '/giam-sat' };

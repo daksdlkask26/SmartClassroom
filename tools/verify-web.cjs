@@ -30,7 +30,7 @@ const { parseArgs } = require('node:util');
 const REPO = path.resolve(__dirname, '..');
 const SERVER = path.join(REPO, 'server');
 const GROUPS = ['layout', 'contrast', 'theme', 'keys', 'motion', 'touch', 'status', 'history'];
-const PAGES = ['/giam-sat', '/den-led', '/lich-su', '/telegram', '/thiet-bi', '/tai-khoan', '/dang-nhap'];
+const PAGES = ['/giam-sat', '/den-led', '/lich-su', '/telegram', '/thiet-bi', '/tai-khoan', '/dang-nhap', '/dang-ky'];
 const ALL_WIDTHS = [320, 390, 768, 1280, 1440, 1920];
 const THEMES = ['body', 'lid'];
 
@@ -243,9 +243,12 @@ const TOUCH_JS = `(() => {
 const FOCUS_JS = `(() => { const e = document.activeElement; if (!e || e === document.body) return null;
   const cs = getComputedStyle(e); const r = e.getBoundingClientRect();
   const ringOn = (x) => { const c = getComputedStyle(x); return (c.outlineStyle !== 'none' && parseFloat(c.outlineWidth) > 0) || (c.boxShadow && c.boxShadow !== 'none'); };
-  // radio ẩn: vòng focus vẽ trên nhãn bọc ngoài (:has(:focus-visible))
-  const ring = ringOn(e) || (e.matches('input') && e.closest('label') && ringOn(e.closest('label')));
-  const box = e.matches('input') && e.closest('label') ? e.closest('label').getBoundingClientRect() : r;
+  // radio ẩn: vòng focus vẽ trên nhãn bọc ngoài (:has(:focus-visible)); ô nhập auth vẽ vòng focus trên .ri-field
+  const ring = ringOn(e)
+    || (e.matches('input') && e.closest('label') && ringOn(e.closest('label')))
+    || (e.matches('input') && e.closest('.ri-field') && ringOn(e.closest('.ri-field')));
+  const box = e.matches('input') && e.closest('label') ? e.closest('label').getBoundingClientRect()
+    : e.matches('input') && e.closest('.ri-field') ? e.closest('.ri-field').getBoundingClientRect() : r;
   const label = (e.getAttribute('aria-label') || e.textContent || e.value || '').replace(/\\s+/g, ' ').trim().slice(0, 30);
   return { key: e.tagName + '|' + label + '|' + Math.round(box.left) + ',' + Math.round(box.top + scrollY), d: e.tagName.toLowerCase() + ' "' + label + '"',
     ring, visible: box.bottom > 0 && box.top < innerHeight && box.width > 0 }; })()`;
@@ -256,7 +259,7 @@ async function main() {
   const base = (args.url ?? stack.base).replace(/\/$/, '');
   const shotsDir = args.shots ? path.resolve(args.shots) : null;
   if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
-  console.log(`Kiểm tra ${base} · nhóm: ${[...only].join(', ')}${shotsDir ? ` · ảnh: ${shotsDir}` : ''}`);
+  console.log(`Kiểm tra ${base} (${args.url ? 'URL ngoài' : 'stack tự chạy AUTH_ENABLED=false / --no-auth'}) · nhóm: ${[...only].join(', ')}${shotsDir ? ` · ảnh: ${shotsDir}` : ''}`);
 
   const c = await openChrome();
   const { call, ev } = c;
@@ -378,26 +381,33 @@ async function main() {
 
   // ---------- theme ----------
   if (only.has('theme')) {
-    section('Chủ đề: Theo hệ điều hành · Sáng · Body · Tối · Lid');
+    section('Chủ đề: mặc định luôn Sáng · Body (không theo hệ điều hành), trang xác thực luôn Sáng, đổi Sáng/Tối ở Tài khoản');
     await viewport(1440);
-    for (const [pref, osDark, want] of [[null, false, 'body'], [null, true, 'lid'], ['body', true, 'body'], ['lid', false, 'lid']]) {
+    for (const [pref, osDark, pathCheck, want] of [
+      [null, false, '/giam-sat', 'body'],
+      [null, true, '/giam-sat', 'body'],
+      ['body', true, '/giam-sat', 'body'],
+      ['lid', false, '/giam-sat', 'lid'],
+      ['lid', true, '/dang-nhap', 'body'],
+      ['lid', true, '/dang-ky', 'body'],
+    ]) {
       await media([{ name: 'prefers-color-scheme', value: osDark ? 'dark' : 'light' }]);
-      await setPref(pref); await go('/giam-sat', 300);
+      await setPref(pref); await go(pathCheck, 300);
       const got = await ev('document.documentElement.dataset.theme');
-      const label = `lựa chọn ${pref ?? 'hệ điều hành'}, máy ${osDark ? 'tối' : 'sáng'}`;
+      const label = `${pathCheck} · lựa chọn ${pref ?? 'mặc định'}, máy ${osDark ? 'tối' : 'sáng'}`;
       if (got === want) pass(); else fail('theme', label, `data-theme="${got}", cần "${want}"`);
       console.log(`  ${got === want ? '✓' : '✗'} ${label} → ${got}`);
     }
-    // Đổi ở trang Tài khoản → áp ngay, nhớ sau khi tải lại, "Theo hệ điều hành" xóa lựa chọn
-    await media([{ name: 'prefers-color-scheme', value: 'light' }]); await setPref(null);
+    // Đổi ở trang Tài khoản → áp ngay, nhớ sau khi tải lại, quay về Sáng · Body xóa khóa lưu
+    await media([{ name: 'prefers-color-scheme', value: 'dark' }]); await setPref(null);
     await go('/tai-khoan', 300);
     const steps = [];
     await ev(`document.querySelector('input[name="theme"][value="lid"]').click()`); await wait(100);
     steps.push(['bấm Tối · Lid', await ev('document.documentElement.dataset.theme'), 'lid']);
     await go('/tai-khoan', 300);
     steps.push(['tải lại trang', await ev('document.documentElement.dataset.theme + (document.querySelector(\'input[value="lid"]\').checked ? "" : " (ô Lid chưa chọn)")'), 'lid']);
-    await ev(`document.querySelector('input[name="theme"][value="system"]').click()`); await wait(100);
-    steps.push(['bấm Theo hệ điều hành (máy sáng)', await ev(`document.documentElement.dataset.theme + (localStorage.getItem('sc.theme') ? ' (còn lưu)' : '')`), 'body']);
+    await ev(`document.querySelector('input[name="theme"][value="body"]').click()`); await wait(100);
+    steps.push(['bấm Sáng · Body (máy đang tối)', await ev(`document.documentElement.dataset.theme + (localStorage.getItem('sc.theme') ? ' (còn lưu)' : '')`), 'body']);
     for (const [label, got, want] of steps) {
       if (got === want) pass(); else fail('theme', label, `${got}, cần ${want}`);
       console.log(`  ${got === want ? '✓' : '✗'} Tài khoản: ${label} → ${got}`);

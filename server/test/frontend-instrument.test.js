@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { valueToAngle, litCount, arcPath, polar } from '../../frontend/js/core/gauge-math.js';
 import { ledColors, ledSummary } from '../../frontend/js/core/led.js';
+import { effectiveLedMode, effectiveLedState } from '../../frontend/js/core/led-editor.js';
 import { sparkGeometry, dayRange } from '../../frontend/js/core/spark.js';
 import { setStrings, t } from '../../frontend/js/core/i18n.js';
 
@@ -91,6 +92,16 @@ test('LED: chế độ Kiểm tra đèn → một màu cho cả thanh, Tắt →
   assert.deepEqual(on.colors, Array(8).fill('#00C9B7'));
   const off = ledColors({ latest: reading(), led: { mode: 'test', test: { on: false, color: '#00C9B7' } }, config, live: true });
   assert.deepEqual(off.colors, Array(8).fill('off'));
+});
+
+test('LED Giám sát: ưu tiên device.ledMode khi thiết bị online (led.mode=test, device.ledMode=auto → hiện tự động)', () => {
+  const custom = { ...config.led.defaultPalette, temperature: ['#00C9B7', '#FF7A00', '#8A3FFF'] };
+  const led = { mode: 'test', palette: custom, test: { on: true, color: '#FF3FA4' } };
+  const device = { online: true, ledMode: 'auto' };
+  assert.equal(effectiveLedMode(led, device, null), 'auto');
+  const eff = effectiveLedState(led, device, config.led.defaultPalette);
+  const r = ledColors({ latest: reading(), led: eff, config, live: true });
+  assert.deepEqual(r.colors, ['#FFFFFF', '#2F6BFF', '#00C9B7', '#00C9B7', '#22E05A', '#22E05A', '#22E05A', '#22E05A']);
 });
 
 test('LED: câu tóm tắt mức, mức nặng nói trước', () => {

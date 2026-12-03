@@ -1,0 +1,199 @@
+// Dịch vụ tài khoản và phiên đăng nhập bằng node:sqlite (ID 8).
+// Dùng lại quy tắc kiểm tra từ frontend/js/core/auth-rules.js, không viết lại quy tắc.
+// DB chỉ lưu password_hash và sha256(token), không bao giờ lưu hay ghi log password/token thô.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  normalizeUsername,
+  validateRegisterPassword,
+  validateUsername,
+} from '../../../frontend/js/core/auth-rules.js';
+import { hashPassword, verifyPassword } from './password.js';
+
+const TOKEN_BYTES = 32;
+const INVALID_LOGIN_MSG = 'Thông tin đăng nhập chưa đúng.';
+
+export class AuthError extends Error {
+  constructor(code, status, message, detail = null) {
+    super(message);
+    this.name = 'AuthError';
+    this.code = code;
+    this.status = status;
+    if (detail) this.detail = detail;
+  }
+}
+
+function hashToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function isUniqueConstraintError(err) {
+  const text = `${err?.errstr ?? ''} ${err?.message ?? ''}`;
+  return /UNIQUE constraint failed/i.test(text);
+}
+
+/**
+ * Tạo dịch vụ auth gắn với một file SQLite cụ thể (tránh singleton toàn cục).
+ * @param {{ file: string, ttlS?: number, now?: () => number }} opts
+ */
+export function createAuthService({ file, ttlS = 7200, now = () => Date.now() }) {
+  if (!file || typeof file !== 'string') {
+    throw new TypeError('createAuthService cần đường dẫn file SQLite');
+  }
+  if (!Number.isFinite(ttlS) || ttlS <= 0) {
+    throw new RangeError('ttlS phải là số dương');
+  }
+
+  if (file !== ':memory:') {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+  }
+
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA foreign_keys = ON;');
+  if (file !== ':memory:') {
+    db.exec('PRAGMA journal_mode = WAL;');
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user',
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+  `);
+
+  const insertUserStmt = db.prepare(
+    'INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)',
+  );
+  const findUserByUsernameStmt = db.prepare(
+    'SELECT id, username, password_hash, role FROM users WHERE username = ?',
+  );
+  const insertSessionStmt = db.prepare(
+    'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)',
+  );
+  const findSessionStmt = db.prepare(`
+    SELECT s.expires_at, u.id, u.username, u.role
+    FROM sessions s
+    JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = ?
+  `);
+  const deleteSessionStmt = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
+  const pruneExpiredSessionsStmt = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
+
+  let closed = false;
+
+  return {
+    /** Đăng ký tài khoản thường (role luôn là 'user'). */
+    async register(username, password) {
+      const u = validateUsername(username);
+      if (!u.ok) {
+        throw new AuthError('VALIDATION_ERROR', 422, 'Tên đăng nhập không hợp lệ.', { field: 'username', reason: u.code });
+      }
+      if (typeof password !== 'string') {
+        throw new AuthError('VALIDATION_ERROR', 422, 'Mật khẩu không hợp lệ.', { field: 'password', reason: 'PASSWORD_REQUIRED' });
+      }
+      const p = validateRegisterPassword(password, u.normalized);
+      if (!p.ok) {
+        throw new AuthError('VALIDATION_ERROR', 422, 'Mật khẩu chưa đạt quy tắc.', { field: 'password', reason: p.code });
+      }
+
+      if (findUserByUsernameStmt.get(u.normalized)) {
+        throw new AuthError('USERNAME_TAKEN', 409, 'Tên đăng nhập này đã có người dùng. Thử tên khác.');
+      }
+
+      const passwordHash = await hashPassword(password);
+      try {
+        const info = insertUserStmt.run(u.normalized, passwordHash, 'user', now());
+        return {
+          id: Number(info.lastInsertRowid),
+          username: u.normalized,
+          role: 'user',
+        };
+      } catch (err) {
+        if (isUniqueConstraintError(err)) {
+          throw new AuthError('USERNAME_TAKEN', 409, 'Tên đăng nhập này đã có người dùng. Thử tên khác.');
+        }
+        throw err;
+      }
+    },
+
+    /** Kiểm tra đăng nhập và cấp phiên mới (token ngẫu nhiên 32 byte, DB chỉ lưu sha256). */
+    async login(username, password) {
+      const normUser = normalizeUsername(username);
+      if (!normUser || typeof password !== 'string' || password.length === 0) {
+        throw new AuthError('INVALID_CREDENTIALS', 401, INVALID_LOGIN_MSG);
+      }
+
+      const row = findUserByUsernameStmt.get(normUser);
+      if (!row) {
+        throw new AuthError('INVALID_CREDENTIALS', 401, INVALID_LOGIN_MSG);
+      }
+
+      const matched = await verifyPassword(password, row.password_hash);
+      if (!matched) {
+        throw new AuthError('INVALID_CREDENTIALS', 401, INVALID_LOGIN_MSG);
+      }
+
+      const currentMs = now();
+      pruneExpiredSessionsStmt.run(currentMs);
+      const token = crypto.randomBytes(TOKEN_BYTES).toString('base64url');
+      const expiresAt = currentMs + Math.round(ttlS * 1000);
+      insertSessionStmt.run(hashToken(token), row.id, expiresAt);
+
+      return {
+        token,
+        user: {
+          id: Number(row.id),
+          username: row.username,
+          role: row.role,
+        },
+        expiresAt,
+      };
+    },
+
+    /** Tra phiên theo token thô; trả null nếu không tồn tại hoặc đã hết hạn. */
+    getSession(token) {
+      if (typeof token !== 'string' || token.length === 0) return null;
+      const tokenHash = hashToken(token);
+      const row = findSessionStmt.get(tokenHash);
+      if (!row) return null;
+      if (Number(row.expires_at) <= now()) {
+        deleteSessionStmt.run(tokenHash);
+        return null;
+      }
+      return {
+        user: {
+          id: Number(row.id),
+          username: row.username,
+          role: row.role,
+        },
+        expiresAt: Number(row.expires_at),
+      };
+    },
+
+    /** Thu hồi phiên theo token thô; gọi lặp lại không ném lỗi. */
+    logout(token) {
+      if (typeof token !== 'string' || token.length === 0) return false;
+      const info = deleteSessionStmt.run(hashToken(token));
+      return info.changes > 0;
+    },
+
+    /** Đóng kết nối SQLite an toàn (gọi lại không lỗi). */
+    close() {
+      if (closed) return;
+      closed = true;
+      db.close();
+    },
+  };
+}
