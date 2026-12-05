@@ -169,10 +169,10 @@ function findHandEdits(manifest) {
   return edited.sort();
 }
 
-// Điền WiFi/HiveMQ còn trống thì firmware chạy được nhưng không kết nối. Chỉ báo tên trường, không in giá trị.
+// Thông tin HiveMQ còn trống thì firmware chạy được nhưng không kết nối. Chỉ báo tên trường, không in giá trị.
 function warnEmptySecrets(plan) {
   const text = plan.get(SECRETS_NAME).toString('utf8');
-  const empty = ['wifiSsid', 'mqttHost', 'mqttUsername', 'mqttPassword']
+  const empty = ['mqttHost', 'mqttUsername', 'mqttPassword']
     .filter((field) => new RegExp(`${field}\\[\\]\\s*=\\s*""`).test(text));
   if (empty.length > 0) {
     console.warn(`Cảnh báo: include/${SECRETS_NAME} còn trống: ${empty.join(', ')}. ` +

@@ -62,7 +62,7 @@ Firmware phải theo [`contract/README.md`](../contract/README.md), nhất là m
 
 ## Bí mật và HiveMQ Cloud
 
-Khi ghép WiFi và MQTT, sao chép [`include/secrets.example.h`](include/secrets.example.h) thành `include/secrets.h` và điền thông tin thật. `secrets.h` đã được Git bỏ qua. Lấy hostname của broker trong **Overview** và tài khoản MQTT của thiết bị trong **Access Management**. Dùng hostname với cổng `8883` và xác thực CA qua `WiFiClientSecure`. Backend dùng cùng broker và mã thiết bị, cấu hình theo [hướng dẫn server](../server/README.md#hivemq-cloud).
+Khi ghép MQTT, sao chép [`include/secrets.example.h`](include/secrets.example.h) thành `include/secrets.h` và điền thông tin thật. `secrets.h` đã được Git bỏ qua. Lấy hostname của broker trong **Overview** và tài khoản MQTT của thiết bị trong **Access Management**. Dùng hostname với cổng `8883` và xác thực CA qua `WiFiClientSecure`. Backend dùng cùng broker và mã thiết bị, cấu hình theo [hướng dẫn server](../server/README.md#hivemq-cloud).
 
 ## Sơ đồ chân (ESP32 DevKit 38 chân)
 
@@ -84,6 +84,7 @@ Mỗi thiết bị có file riêng để ba người sửa song song, ít xung �
 | File | Việc | Người phụ trách | Trạng thái |
 |---|---|---|---|
 | [`src/main.cpp`](src/main.cpp) | Khung chung: WiFi, NTP, MQTT TLS, `telemetry`, `status`, LWT | Chung (Thành giữ) | Xong, chưa thử trên mạch |
+| [`wifi_setup.*`](src/wifi_setup.cpp), [`boot_button.*`](src/boot_button.cpp) | Portal WiFi, nút BOOT xoá cấu hình (ID 10) | Thành | Có kiểm thử nút trên máy tính; portal cần thử trên mạch |
 | [`dht22_sensor.*`](src/dht22_sensor.cpp) | Đọc DHT22 (ID 1) | Thành | Xong, chưa thử trên mạch |
 | [`mq135_sensor.*`](src/mq135_sensor.cpp) | ADC, làm nóng, hiệu chuẩn R₀ và lưu flash (ID 2) | Tuấn | Chạy trong `loop()` kể cả khi mạng chưa kết nối |
 | [`mq135_algorithm.*`](src/mq135_algorithm.cpp) | Toán ước lượng CO₂, kiểm thử trên máy tính (ID 2) | Tuấn | Xong |
@@ -98,15 +99,35 @@ Quy ước để tránh xung đột:
 
 `telemetry` đã gửi kèm trường `levels` có khoảng trễ (hysteresis) tính từ `led_strip` để web hiển thị khớp màu LED trên hộp (`null` khi chưa có số đo hợp lệ). Lưu ý: hysteresis có thể giữ mức LED cũ sát ranh giới, trong khi bot Telegram so trực tiếp độ ẩm với 30/85 %.
 
+## WiFi (ID 10)
+
+Thiết bị không ghi cứng WiFi trong code.
+
+1. Lần đầu (hoặc sau khi xoá), ESP32 phát WiFi `SmartClassroom-SC01`. Nối điện thoại hoặc máy tính vào đó, trang cấu hình tự mở (hoặc vào `http://192.168.4.1`), chọn mạng 2,4 GHz và nhập mật khẩu.
+2. Nối được thì mạng được lưu trong flash, thiết bị tự khởi động lại và từ đó tự nối. Mất sóng thì thử lại mỗi 20 giây.
+3. Đổi mạng: khi thiết bị **đang chạy**, giữ nút **BOOT** khoảng 5 giây rồi thả. Đừng giữ BOOT lúc cấp nguồn (board sẽ vào chế độ nạp code).
+
+Giới hạn: không dùng được WiFi cần đăng nhập qua trang web hoặc WPA2-Enterprise. Portal không đặt mật khẩu, nên chỉ mở khi cần cấu hình.
+
+Giao diện portal nằm ở [`design/prototypes/portal-wifi.head.html`](../design/prototypes/portal-wifi.head.html), xem thử bằng [`portal-wifi.html`](../design/prototypes/portal-wifi.html). Sửa xong chạy `node firmware/script/make-portal-header.cjs` để sinh lại `include/portal_page.h`. Các trang khác của WiFiManager (`/update`, `/erase`, `/info`...) bị chặn.
+
+Logic giữ nút có kiểm thử trên máy tính, chạy từ thư mục `firmware/`:
+
+```bash
+mkdir -p build
+g++ -std=c++11 -Wall -Wextra -Werror -pedantic -Iinclude src/boot_button.cpp test/boot_button_test.cpp -o build/boot-button-test
+./build/boot-button-test
+```
+
 ## Cách nạp
 
 Arduino IDE chỉ mở được thư mục phẳng có file `.ino`, còn repo tách `src/` và `include/`. Script [`script/sync-sketch.cjs`](script/sync-sketch.cjs) gom file thành thư mục `firmware/smartclassroom/` (Git bỏ qua) để mở bằng Arduino IDE. Cần Node.js 22 trở lên (đã cần cho server).
 
 **Cài một lần:**
 
-1. Arduino IDE 2, thêm board **esp32 by Espressif Systems** phiên bản **3.3.12** (bản đã biên dịch thử), chọn **ESP32 Dev Module**.
-2. Cài thư viện bằng Library Manager: **DHT sensor library** (1.4.7), **Adafruit Unified Sensor** (1.1.15), **PubSubClient** (2.8), **Adafruit NeoPixel** (1.15.6), **ArduinoJson** (7.4.3). Cùng phiên bản với bản đã biên dịch thử.
-3. Sao chép `include/secrets.example.h` thành `include/secrets.h`, điền WiFi và HiveMQ. **Không gửi hay nén thư mục có `secrets.h` cho người khác.**
+1. Arduino IDE 2, thêm board **esp32 by Espressif Systems** phiên bản **3.3.12** (bản đã biên dịch thử), chọn **ESP32 Dev Module**. Ở **Tools → Partition Scheme** chọn **Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)**: thêm WiFiManager thì phân vùng mặc định gần đầy.
+2. Cài thư viện bằng Library Manager: **DHT sensor library** (1.4.7), **Adafruit Unified Sensor** (1.1.15), **PubSubClient** (2.8), **Adafruit NeoPixel** (1.15.6), **ArduinoJson** (7.4.3), **WiFiManager** của tzapu (2.0.17). Cùng phiên bản với bản đã biên dịch thử.
+3. Sao chép `include/secrets.example.h` thành `include/secrets.h`, điền HiveMQ (WiFi cấu hình qua [portal](#wifi-id-10)). **Không gửi hay nén thư mục có `secrets.h` cho người khác.**
 4. Windows: nếu máy không nhận board, cài driver CP210x của Silicon Labs. Linux: cần thuộc nhóm `dialout`.
 
 **Mỗi lần nạp:**
@@ -128,16 +149,20 @@ Script gom sketch đã được kiểm tra trên Linux và Windows. Firmware MQ-
 ```text
 firmware/
 ├── include/
+│   ├── boot_button.h
 │   ├── dht22_sensor.h
 │   ├── led_logic.h
 │   ├── led_strip.h
 │   ├── mq135_algorithm.h
 │   ├── mq135_sensor.h
 │   ├── pins.h
+│   ├── portal_page.h      (sinh từ design/prototypes, không sửa tay)
 │   ├── readings.h
 │   ├── root_ca.h
+│   ├── wifi_setup.h
 │   └── secrets.example.h   (sao chép thành secrets.h, Git bỏ qua)
 ├── script/
+│   ├── make-portal-header.cjs  sinh include/portal_page.h
 │   ├── sync-sketch.cjs     gom file thành smartclassroom/
 │   ├── sync.bat            Windows
 │   ├── sync.sh             Linux, macOS
@@ -147,9 +172,11 @@ firmware/
 │   ├── dht22_sensor.cpp
 │   ├── led_logic.cpp
 │   ├── led_strip.cpp
+│   ├── boot_button.cpp
 │   ├── main.cpp
 │   ├── mq135_algorithm.cpp
-│   └── mq135_sensor.cpp
+│   ├── mq135_sensor.cpp
+│   └── wifi_setup.cpp
 ├── test/                   kiểm thử C++ trên máy tính
 └── platformio.ini          cấu hình biên dịch cho ESP32 Dev Module
 ```

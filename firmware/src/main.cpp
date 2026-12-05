@@ -6,7 +6,7 @@
 //   - led_strip.*      Uy    (ID 3), phần logic thuần ở led_logic.*
 // Các module không gọi nhau: main.cpp đọc cảm biến rồi truyền kết quả sang module cần dùng.
 // Định dạng bản tin theo contract/README.md mục 2. Hằng số theo contract/system.json.
-// ID 10 (Thành) sẽ thay WiFi viết cứng trong secrets.h bằng WiFiManager.
+//   - wifi_setup.*     Thành (ID 10) cấu hình WiFi qua portal, nút BOOT để đổi mạng
 
 #include <Arduino.h>
 #include <PubSubClient.h>
@@ -25,6 +25,7 @@
 #include "readings.h"
 #include "root_ca.h"
 #include "secrets.h"
+#include "wifi_setup.h"
 
 // build_info.h do script/sync-sketch.cjs sinh ra (mã commit và giờ dựng). Không có thì ghi "dev".
 #if __has_include("build_info.h")
@@ -42,7 +43,6 @@ constexpr unsigned long kSensorIntervalMs = 5UL * 1000UL;       // Nhịp đọc
 constexpr unsigned long kFirstSensorReadDelayMs = 2500UL;       // DHT22 cần ~2 giây sau khi cấp nguồn
 constexpr unsigned long kTelemetryIntervalMs = 30UL * 1000UL;   // timing.intervalS
 constexpr unsigned long kFirstTelemetryDelayMs = 3000UL;
-constexpr unsigned long kWifiRetryMs = 20UL * 1000UL;
 constexpr unsigned long kMqttRetryMinMs = 5UL * 1000UL;         // Backoff nối lại MQTT khi mất mạng: 5s -> 10s -> ... -> 60s
 constexpr unsigned long kMqttRetryMaxMs = 60UL * 1000UL;
 constexpr unsigned long kNtpWaitMs = 10UL * 1000UL;
@@ -67,7 +67,6 @@ bool hasReadSensors = false;
 uint32_t seq = 0;
 unsigned long nextSensorReadAt = 0;
 unsigned long nextTelemetryAt = 0;
-unsigned long lastWifiAttemptAt = 0;
 unsigned long lastMqttAttemptAt = 0;
 unsigned long mqttRetryDelayMs = kMqttRetryMinMs;
 bool ntpStarted = false;
@@ -127,31 +126,6 @@ void buildIdentifiers() {
     std::snprintf(clientId, sizeof clientId, "%s-esp32", kDeviceId);
     // Mã ngẫu nhiên mỗi lần khởi động, để Firestore không đè bản ghi của hai lần chạy cùng seq.
     std::snprintf(bootId, sizeof bootId, "%08lx", static_cast<unsigned long>(esp_random()));
-}
-
-void ensureWifi(unsigned long now) {
-    if (WiFi.status() == WL_CONNECTED) {
-        if (!wifiWasConnected) {
-            wifiWasConnected = true;
-            mqttRetryDelayMs = kMqttRetryMinMs;
-            Serial.printf("[wifi] đã kết nối \"%s\"\n", WiFi.SSID().c_str());
-        }
-        return;
-    }
-    if (wifiWasConnected) {
-        wifiWasConnected = false;
-        Serial.println("[wifi] mất kết nối");
-    }
-    if (secrets::wifiSsid[0] == '\0') {
-        return;
-    }
-    if (lastWifiAttemptAt != 0 && now - lastWifiAttemptAt < kWifiRetryMs) {
-        return;
-    }
-    lastWifiAttemptAt = now == 0 ? 1 : now;
-    Serial.printf("[wifi] kết nối tới \"%s\"...\n", secrets::wifiSsid);
-    WiFi.disconnect();
-    WiFi.begin(secrets::wifiSsid, secrets::wifiPassword);
 }
 
 // Chứng chỉ TLS có ngày hiệu lực, nên cần giờ đúng trước khi bắt tay với broker.
@@ -235,8 +209,19 @@ void ensureMqtt(unsigned long now) {
 }
 
 void updateNetwork(unsigned long now) {
-    ensureWifi(now);
-    if (WiFi.status() != WL_CONNECTED) {
+    wifi_setup::update(now);
+    const bool wifiUp = WiFi.status() == WL_CONNECTED && !wifi_setup::portalActive();
+    if (wifiUp != wifiWasConnected) {
+        wifiWasConnected = wifiUp;
+        if (wifiUp) {
+            mqttRetryDelayMs = kMqttRetryMinMs;
+            Serial.printf("[wifi] đã kết nối \"%s\", IP %s, sóng %d dBm\n", WiFi.SSID().c_str(),
+                          WiFi.localIP().toString().c_str(), WiFi.RSSI());
+        } else {
+            Serial.println("[wifi] mất kết nối");
+        }
+    }
+    if (!wifiUp) {
         return;
     }
     if (!ensureTime(now)) {
@@ -320,8 +305,8 @@ void setup() {
         Serial.println("[lỗi] secrets.h chưa điền mqttHost, xem include/secrets.example.h");
     }
 
-    WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(true);
+        wifi_setup::begin(kDeviceId);
+
     mqtt.setServer(secrets::mqttHost, secrets::mqttPort);
     mqtt.setBufferSize(kMqttBufferBytes);
     mqtt.setKeepAlive(60);
