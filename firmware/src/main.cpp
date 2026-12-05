@@ -1,4 +1,4 @@
-// Firmware ESP32: khung chung của nhóm. File này chỉ điều phối: nối WiFi, MQTT TLS tới HiveMQ,
+// Firmware ESP32: khung chung của nhóm. File này chỉ điều phối: kết nối Wi-Fi và MQTT,
 // đọc cảm biến định kỳ, cập nhật thanh LED cục bộ (độc lập mạng) rồi ghép bản tin telemetry.
 // Logic của từng thiết bị nằm trong file riêng:
 //   - dht22_sensor.*   Thành (ID 1)
@@ -51,8 +51,10 @@ constexpr uint16_t kMqttBufferBytes = 512;    // mặc định 256 làm rơi b�
 
 constexpr char kLwtPayload[] = "{\"v\":1,\"online\":false}";
 
+constexpr bool kMqttUsesTls = secrets::mqttPort == 8883;
 WiFiClient lanClient;
-PubSubClient mqtt(lanClient);
+WiFiClientSecure secureClient;
+PubSubClient mqtt(kMqttUsesTls ? static_cast<Client&>(secureClient) : static_cast<Client&>(lanClient));
 
 char telemetryTopic[64];
 char statusTopic[64];
@@ -305,8 +307,11 @@ void setup() {
         Serial.println("[lỗi] secrets.h chưa điền mqttHost, xem include/secrets.example.h");
     }
 
-        wifi_setup::begin(kDeviceId);
-
+    wifi_setup::begin(kDeviceId);
+    if (kMqttUsesTls) {
+        secureClient.setCACert(tls::rootCa);
+        secureClient.setHandshakeTimeout(5);
+    }
     mqtt.setServer(secrets::mqttHost, secrets::mqttPort);
     mqtt.setBufferSize(kMqttBufferBytes);
     mqtt.setKeepAlive(60);
