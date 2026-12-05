@@ -115,8 +115,8 @@ MQTT_PASS="your-mqtt-password"
 
 HiveMQ cũng có MQTT qua WebSocket ở cổng `8884` cho Web Client trong **Troubleshooting → Test your connection**. Trình duyệt của Smart Classroom nhận dữ liệu qua `/ws` của backend. [Hướng dẫn kiểm tra kết nối HiveMQ](https://docs.hivemq.com/hivemq-cloud/quick-start-guide.html)
 
-- **Backend:** chạy `npm start` và xem `GET /api/health` để kiểm tra `mqtt: "connected"`. Tài khoản cần quyền subscribe `smartclassroom/<DEVICE_ID>/telemetry` và `status`, cùng quyền publish `smartclassroom/<DEVICE_ID>/led/cmd`. Khi nhiều máy cùng nối broker thật, chỉ một máy bật plugin ghi Firestore.
-- **ESP32:** sao chép mẫu thành `firmware/include/secrets.h` rồi điền hostname, cổng `8883` và tài khoản thiết bị. Tài khoản cần quyền publish `telemetry`, `status` và subscribe `led/cmd` theo cùng `DEVICE_ID`. Firmware dùng `WiFiClientSecure` với CA của broker khi ghép kết nối. [Mẫu cấu hình ESP32](../firmware/include/secrets.example.h)
+- **Backend:** chạy `npm start` và xem `GET /api/health` để kiểm tra `mqtt: "connected"`. Tài khoản cần quyền subscribe `smartclassroom/<DEVICE_ID>/telemetry` và `status`, cùng quyền publish `smartclassroom/<DEVICE_ID>/led/cmd` và `config/cmd`. Khi nhiều máy cùng nối broker thật, chỉ một máy bật plugin ghi Firestore.
+- **ESP32:** sao chép mẫu thành `firmware/include/secrets.h` rồi điền hostname, cổng `8883` và tài khoản thiết bị. Tài khoản cần quyền publish `telemetry`, `status` và subscribe `led/cmd`, `config/cmd` theo cùng `DEVICE_ID`. Firmware dùng `WiFiClientSecure` với CA của broker khi ghép kết nối. [Mẫu cấu hình ESP32](../firmware/include/secrets.example.h)
 - **Giả lập trên Cloud:** dành một mã thiết bị thử, ví dụ `sc-test`, và chạy `npm run sim -- --from-env --allow-remote --device sc-test --count 3`. Để xem các bản tin này trên web, chạy backend với `MODE=sim` và `DEVICE_ID=sc-test`.
 
 ### Bot Telegram (ID 6, 7)
@@ -196,6 +196,30 @@ node tools/verify-led-e2e.mjs --port 3115 --broker-port 1895
 ```
 
 Kiểm 5 kịch bản trên 2 tab Chrome thật: nháp / Hủy / Khôi phục mặc định / cảnh báo trùng màu (vẫn cho Áp dụng), chống bấm gửi liên tiếp & đồng bộ tab thứ 2 qua WebSocket, Kiểm tra đèn 8 bóng bật/tắt → Về tự động khớp `sim-esp32.js`, giữ nháp khi gặp lỗi `409/422/503/401`, và hủy request an toàn khi đổi trang giữa chừng (0 lỗi console). Có lỗi thì thoát mã 1.
+
+### Kiểm thử E2E trình duyệt cho vòng đời phiên (`tools/verify-session-e2e.mjs`)
+
+Cần Chrome trên máy (đặt `CHROME_PATH` nếu không ở chỗ mặc định). Chạy từ thư mục gốc repo (tự dựng `scripts/dev.js` với `AUTH_ENABLED=true`, DB SQLite tạm và cổng riêng, xong tự dọn):
+
+```bash
+node tools/verify-session-e2e.mjs --help
+node tools/verify-session-e2e.mjs
+node tools/verify-session-e2e.mjs --port 3126 --broker-port 1906
+```
+
+Kiểm 7 kịch bản trên Chrome thật: hết hạn phiên (TTL ngắn 7s) đóng WS mã `4401` không tự nối lại + xóa `#page` + mở hộp thoại & đăng nhập lại, đăng xuất 1 tab đồng bộ tab thứ 2 về `/dang-nhap` qua `BroadcastChannel('sc-auth')` (không lưu token/mật khẩu), tắt/bật lại server khi còn hạn chỉ báo `MẤT KẾT NỐI` rồi tự hồi phục, hết hạn lúc mất mạng bằng timer `expiresAt`/`serverNow()`, WS nối lại thất bại khi phiên bị thu hồi tra `GET /api/session`, bỏ qua phản hồi API đến muộn sau đăng xuất, và 2 ngữ cảnh trình duyệt (thường + ẩn danh) đổi mật khẩu trên `/tai-khoan` làm bên kia bị đăng xuất mã `4401` (0 JS exception). Có lỗi thì thoát mã 1.
+
+### Kiểm thử E2E trình duyệt cho đổi chu kỳ gửi (`tools/verify-device-e2e.mjs`)
+
+Cần Chrome trên máy (đặt `CHROME_PATH` nếu không ở chỗ mặc định). Chạy từ thư mục gốc repo (tự dựng `scripts/dev.js --interval 30 --fast-max-s 3` với `AUTH_ENABLED=true`, DB tạm và cổng riêng, xong tự dọn):
+
+```bash
+node tools/verify-device-e2e.mjs --help
+node tools/verify-device-e2e.mjs
+node tools/verify-device-e2e.mjs --port 3132 --broker-port 1912
+```
+
+Kiểm 3 kịch bản trên 2 tab Chrome thật: đổi `30s → 10s` đồng bộ 2 tab (toast đã gửi, ghi chú tự về sau 15 phút, mốc cũ `90s`), tự quay về `30s` khi hết `--fast-max-s 3`, và đổi `30s → 60s` nâng mốc cũ lên `180s` mà không tự quay về `30s` (0 JS exception). Có lỗi thì thoát mã 1.
 
 ---
 

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword, verifyPassword } from '../src/auth/password.js';
-import { AuthError, createAuthService } from '../src/auth/service.js';
+import { AuthError, createAuthService, hashToken } from '../src/auth/service.js';
 import { createLoginLimiter } from '../src/auth/limiter.js';
 import { describeConfig, loadConfig, readContract } from '../src/config.js';
 
@@ -192,6 +192,69 @@ test('mở lại DB sau khi đóng vẫn giữ user, phiên còn hạn và khôn
 
   const relogin = await svc2.login('gv_restart', 'MatKhau2026');
   assert.equal(relogin.user.username, 'gv_restart');
+});
+
+// ---------- service.js: changePassword ----------
+test('changePassword: kiểm mật khẩu hiện tại, quy tắc, khác mật khẩu cũ, giữ phiên hiện tại và thu hồi phiên khác', async (t) => {
+  const tmp = makeTempDb(t);
+  let clock = 1_700_000_000_000;
+  const svc = tmp.track(createAuthService({ file: tmp.file, ttlS: 3600, now: () => clock }));
+
+  const u = await svc.register('gv_pw', 'MatKhauCu2026!');
+  const otherUser = await svc.register('gv_khac', 'MatKhauKhac2026!');
+  const sKeep = await svc.login('gv_pw', 'MatKhauCu2026!');
+  const sDrop1 = await svc.login('gv_pw', 'MatKhauCu2026!');
+  const sDrop2 = await svc.login('gv_pw', 'MatKhauCu2026!');
+  const sOtherUser = await svc.login('gv_khac', 'MatKhauKhac2026!');
+
+  // Sai mật khẩu hiện tại → 401 INVALID_CREDENTIALS, không đổi mật khẩu hay xóa phiên
+  await assert.rejects(
+    () => svc.changePassword(u.id, 'SaiMatKhau99!', 'MatKhauMoi2026!', sKeep.token),
+    (e) => e instanceof AuthError && e.code === 'INVALID_CREDENTIALS' && e.status === 401,
+  );
+  assert.notEqual(svc.getSession(sDrop1.token), null);
+
+  // Rỗng / sai quy tắc / trùng tên đăng nhập / trùng mật khẩu cũ → 422 VALIDATION_ERROR
+  await assert.rejects(
+    () => svc.changePassword(u.id, '', 'MatKhauMoi2026!', sKeep.token),
+    (e) => e instanceof AuthError && e.code === 'VALIDATION_ERROR' && e.status === 422,
+  );
+  await assert.rejects(
+    () => svc.changePassword(u.id, 'MatKhauCu2026!', 'ngan123', sKeep.token),
+    (e) => e instanceof AuthError && e.code === 'VALIDATION_ERROR' && e.status === 422,
+  );
+  await assert.rejects(
+    () => svc.changePassword(u.id, 'MatKhauCu2026!', 'khongcosonao', sKeep.token),
+    (e) => e instanceof AuthError && e.code === 'VALIDATION_ERROR' && e.status === 422,
+  );
+  await assert.rejects(
+    () => svc.changePassword(u.id, 'MatKhauCu2026!', 'MatKhauCu2026!', sKeep.token),
+    (e) => e instanceof AuthError && e.code === 'VALIDATION_ERROR' && e.status === 422 && e.detail?.reason === 'PASSWORD_SAME_AS_CURRENT',
+  );
+
+  // Đổi thành công → trả đúng tokenHash các phiên khác, giữ sKeep, không đụng user khác
+  const res = await svc.changePassword(u.id, 'MatKhauCu2026!', '  MatKhauMoi2026! ', sKeep.token);
+  assert.deepEqual(
+    [...res.revokedTokenHashes].sort(),
+    [hashToken(sDrop1.token), hashToken(sDrop2.token)].sort(),
+  );
+  assert.notEqual(svc.getSession(sKeep.token), null);
+  assert.equal(svc.getSession(sDrop1.token), null);
+  assert.equal(svc.getSession(sDrop2.token), null);
+  assert.notEqual(svc.getSession(sOtherUser.token), null);
+
+  // Đăng nhập lại: mật khẩu cũ bị từ chối, mật khẩu mới (giữ nguyên khoảng trắng) thành công
+  await assert.rejects(
+    () => svc.login('gv_pw', 'MatKhauCu2026!'),
+    (e) => e instanceof AuthError && e.code === 'INVALID_CREDENTIALS',
+  );
+  const sNew = await svc.login('gv_pw', '  MatKhauMoi2026! ');
+  assert.equal(sNew.user.id, u.id);
+
+  // Gọi 3 tham số (không truyền keepToken) → thu hồi tất cả phiên của user đó
+  const allRevoked = await svc.changePassword(otherUser.id, 'MatKhauKhac2026!', 'MatKhauKhacMoi9!');
+  assert.deepEqual(allRevoked.revokedTokenHashes, [hashToken(sOtherUser.token)]);
+  assert.equal(svc.getSession(sOtherUser.token), null);
 });
 
 // ---------- limiter.js ----------

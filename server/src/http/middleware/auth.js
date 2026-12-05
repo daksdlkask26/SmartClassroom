@@ -1,6 +1,7 @@
 // Middleware xác thực phiên và kiểm tra Origin (ID 8).
 // Giữ nguyên chữ ký tên hàm cũ: requireAuth, authorizeUpgrade, isAdminSession.
 // Khi AUTH_ENABLED=false, mọi kiểm tra phiên cho qua như cũ.
+import { hashToken } from '../../auth/service.js';
 import { sameOrigin } from '../../ws/server.js';
 import { ApiError } from '../errors.js';
 
@@ -64,13 +65,17 @@ export function requireAuth({ config }) {
   };
 }
 
-/** Kiểm tra khi trình duyệt mở WebSocket (ws/server.js → authorize). */
+/** Kiểm tra khi trình duyệt mở WebSocket (ws/server.js → authorize) và gắn req.auth ({ user, expiresAt, tokenHash }). */
 export function authorizeUpgrade({ config, authService = null }) {
   return (req) => {
     if (!config.authEnabled) return true;
     if (!authService) return false;
     const token = readSessionToken(req);
-    return Boolean(token && authService.getSession(token));
+    if (!token) return false;
+    const session = authService.getSession(token);
+    if (!session) return false;
+    req.auth = { user: session.user, expiresAt: session.expiresAt, tokenHash: hashToken(token) };
+    return true;
   };
 }
 

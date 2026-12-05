@@ -13,15 +13,19 @@ import {
   normalizeUsername,
   validateUsername,
   evaluatePasswordRules,
+  evaluateChangePasswordRules,
   validateRegisterPassword,
   validateConfirmPassword,
   validateLoginForm,
   validateRegisterForm,
+  validateChangePasswordForm,
   mapLoginApiError,
   mapRegisterApiError,
+  mapChangePasswordApiError,
 } from '../../frontend/js/core/auth-rules.js';
 import { routes, railRoutes, tabRoutes, moreRoutes } from '../../frontend/js/routes.js';
 import { matchRoute } from '../../frontend/js/core/router.js';
+import { connectWs, WS_CLOSE_AUTH_EXPIRED } from '../../frontend/js/core/ws.js';
 
 const FRONTEND = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../frontend');
 const strings = JSON.parse(fs.readFileSync(path.join(FRONTEND, 'strings/vi.json'), 'utf8'));
@@ -146,6 +150,63 @@ test('chuỗi auth.* đầy đủ, đúng câu trung tính và quy tắc 10–12
   assert.match(strings['auth.rules.length'], /10.*128/);
   assert.doesNotMatch(strings['auth.rules.length'], /\b8\b/);
   assert.doesNotMatch(strings['auth.expired.pwHintShort'], /\b8\b/);
+  for (const key of [
+    'account.session.title', 'account.session.username', 'account.session.role', 'account.session.expiresAt',
+    'account.session.expiresAtValue', 'account.session.logout', 'account.session.loggingOut',
+    'account.role.admin', 'account.role.user', 'account.role.authOff',
+    'account.password.title', 'account.password.current', 'account.password.next', 'account.password.confirm',
+    'account.password.otherDevicesNote', 'account.password.submit', 'account.password.submitting',
+    'account.password.successTitle', 'account.password.successBody', 'account.password.wrongCurrent',
+    'auth.rules.notCurrent', 'auth.err.passwordSameAsCurrent',
+  ]) {
+    assert.ok(key in strings, `Thiếu chuỗi ${key}`);
+  }
+});
+
+test('validateChangePasswordForm và mapChangePasswordApiError (phân biệt UNAUTHORIZED với sai mật khẩu cũ)', () => {
+  const empty = validateChangePasswordForm({ username: 'gv_01', currentPassword: '', newPassword: '', confirmPassword: '' });
+  assert.equal(empty.ok, false);
+  assert.deepEqual(empty.errors, {
+    currentPassword: 'PASSWORD_REQUIRED',
+    newPassword: 'PASSWORD_REQUIRED',
+    confirmPassword: 'CONFIRM_REQUIRED',
+  });
+
+  const same = validateChangePasswordForm({
+    username: 'gv_01',
+    currentPassword: 'MatKhau2026!',
+    newPassword: 'MatKhau2026!',
+    confirmPassword: 'MatKhau2026!',
+  });
+  assert.equal(same.ok, false);
+  assert.equal(same.errors.newPassword, 'PASSWORD_SAME_AS_CURRENT');
+  assert.equal(evaluateChangePasswordRules('MatKhau2026!', 'gv_01', 'MatKhau2026!').notCurrent, false);
+
+  const ok = validateChangePasswordForm({
+    username: 'gv_01',
+    currentPassword: '  MatKhauCu1 ',
+    newPassword: '  MatKhauMoi2 ',
+    confirmPassword: '  MatKhauMoi2 ',
+  });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.values, { currentPassword: '  MatKhauCu1 ', newPassword: '  MatKhauMoi2 ' });
+  assert.equal(ok.rules.allMet, true);
+
+  assert.deepEqual(mapChangePasswordApiError({ status: 401, code: 'UNAUTHORIZED' }), {
+    key: 'auth.expired', field: null, sessionExpired: true,
+  });
+  assert.deepEqual(mapChangePasswordApiError({ status: 401, code: 'INVALID_CREDENTIALS' }), {
+    key: 'account.password.wrongCurrent', field: 'currentPassword', sessionExpired: false,
+  });
+  assert.deepEqual(mapChangePasswordApiError({ status: 422, code: 'VALIDATION_ERROR' }), {
+    key: 'auth.err.invalidInput', field: null, sessionExpired: false,
+  });
+  assert.deepEqual(mapChangePasswordApiError({ status: 429, code: 'RATE_LIMITED' }), {
+    key: 'auth.err.tooMany', field: null, sessionExpired: false,
+  });
+  assert.deepEqual(mapChangePasswordApiError({ status: 0, code: 'NETWORK' }), {
+    key: 'auth.err.network', field: null, sessionExpired: false,
+  });
 });
 
 test('route /dang-nhap và /dang-ky tồn tại, bật authShell và không nằm trong rail/tabbar', () => {
@@ -157,5 +218,85 @@ test('route /dang-nhap và /dang-ky tồn tại, bật authShell và không nằ
   assert.equal(regRoute?.authShell, true);
   for (const list of [railRoutes, tabRoutes, moreRoutes]) {
     assert.ok(!list.some((r) => r.id === 'login' || r.id === 'register'));
+  }
+});
+
+test('connectWs: mã 4401 dừng hẳn không nối lại; đóng trước open gọi onReconnectFailed', (t) => {
+  assert.equal(WS_CLOSE_AUTH_EXPIRED, 4401);
+  const origWin = globalThis.window;
+  const origWs = globalThis.WebSocket;
+  const winListeners = new Map();
+  const created = [];
+
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.listeners = new Map();
+      this.closed = false;
+      created.push(this);
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) ?? [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    emit(type, ev = {}) {
+      for (const fn of this.listeners.get(type) ?? []) fn(ev);
+    }
+    close() { this.closed = true; }
+  }
+
+  globalThis.window = {
+    addEventListener(type, fn) { winListeners.set(type, fn); },
+    removeEventListener(type, fn) { if (winListeners.get(type) === fn) winListeners.delete(type); },
+  };
+  globalThis.WebSocket = FakeWebSocket;
+  t.after(() => {
+    globalThis.window = origWin;
+    globalThis.WebSocket = origWs;
+  });
+
+  // 1. Mở thành công → đóng mã 4401 → gọi onAuthExpired, không nối lại kể cả khi gọi reconnectNow / online
+  const expired = [];
+  let reconnectFailed = 0;
+  const connStates = [];
+  const handle1 = connectWs({
+    url: 'ws://localhost/ws',
+    delaysS: [60],
+    onMessage() {},
+    onConn: (c) => connStates.push(c),
+    onAuthExpired: (info) => expired.push(info),
+    onReconnectFailed: () => { reconnectFailed += 1; },
+  });
+  assert.equal(created.length, 1);
+  created[0].emit('open');
+  created[0].emit('close', { code: 4401, reason: 'phiên hết hạn' });
+  assert.deepEqual(expired, [{ code: 4401, reason: 'phiên hết hạn' }]);
+  assert.equal(reconnectFailed, 0);
+  assert.equal(winListeners.has('online'), false);
+  handle1.reconnectNow();
+  assert.equal(created.length, 1);
+
+  // 2. Mở thành công → mất kết nối 1006 (chưa gọi onReconnectFailed) → thử lại thất bại trước open → gọi onReconnectFailed
+  created.length = 0;
+  reconnectFailed = 0;
+  const handle2 = connectWs({
+    url: 'ws://localhost/ws',
+    delaysS: [60],
+    onMessage() {},
+    onConn() {},
+    onAuthExpired: () => { throw new Error('không được gọi onAuthExpired cho mã 1006'); },
+    onReconnectFailed: () => { reconnectFailed += 1; },
+  });
+  try {
+    created[0].emit('open');
+    created[0].emit('close', { code: 1006, reason: '' });
+    assert.equal(reconnectFailed, 0);
+    handle2.reconnectNow();
+    assert.equal(created.length, 2);
+    created[1].emit('close', { code: 1006, reason: '' });
+    assert.equal(reconnectFailed, 1);
+  } finally {
+    handle2.close();
   }
 });

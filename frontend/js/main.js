@@ -2,7 +2,7 @@
 // Khi AUTH_ENABLED=false: chạy y như cũ, không chặn truy cập.
 import { loadStrings, t } from './core/i18n.js';
 import { createStore, initialState } from './core/store.js';
-import { deriveStatus, STATUS } from './core/connection.js';
+import { deriveStatus, effectiveStaleAfterS, STATUS } from './core/connection.js';
 import { onTick, serverNow, syncServerTime } from './core/clock.js';
 import { connectWs, wsUrl } from './core/ws.js';
 import { getJSON, postJSON, setUnauthorizedHandler } from './core/api.js';
@@ -18,6 +18,8 @@ import { saveToken } from './core/telegram-admin.js';
 import { clearLedMemo } from './pages/led.js';
 
 const $ = (id) => document.getElementById(id);
+const AUTH_CHANNEL_NAME = 'sc-auth';
+const MAX_TIMEOUT_MS = 2_147_483_647; // giới hạn 32-bit của setTimeout (~24,8 ngày)
 
 /** Chỉ cho phép đường quay lại nội bộ hợp lệ (chặn URL ngoài và tránh lặp về /dang-nhap, /dang-ky). */
 function safeReturnPath(raw) {
@@ -46,9 +48,17 @@ async function boot() {
   let current = null;
   let currentRoute = null;
   let token = 0;
+  let sessionEpoch = 0; // tăng mỗi khi đăng xuất / hết phiên / đăng nhập mới để bỏ qua phản hồi đến muộn
+  let expiryTimer = null;
+  let sessionCheckCtrl = null;
   let returnPath = '/giam-sat';
   let loginNotice = null;
   let loggingOut = false;
+
+  let authChannel = null;
+  if (typeof BroadcastChannel === 'function') {
+    try { authChannel = new BroadcastChannel(AUTH_CHANNEL_NAME); } catch { authChannel = null; }
+  }
 
   const isAuthRequired = () => {
     const ss = store.get().session;
@@ -72,17 +82,87 @@ async function boot() {
     setForceLight(forceLight);
   }
 
+  function clearSessionExpiryTimer() {
+    clearTimeout(expiryTimer);
+    expiryTimer = null;
+  }
+
+  function abortSessionCheck() {
+    sessionCheckCtrl?.abort();
+    sessionCheckCtrl = null;
+  }
+
+  function unmountDataPage() {
+    token += 1; // hủy route.load() đang chờ (nếu có)
+    if (current && !currentRoute?.authShell) {
+      current.unmount?.();
+      current = null;
+      pageEl.replaceChildren();
+    }
+  }
+
+  function scheduleSessionExpiry() {
+    clearSessionExpiryTimer();
+    const ss = store.get().session;
+    if (!ss?.authEnabled || !ss?.user || !Number.isFinite(ss.expiresAt)) return;
+    const remainMs = ss.expiresAt - serverNow();
+    if (remainMs <= 0) {
+      handleSessionExpired();
+      return;
+    }
+    expiryTimer = setTimeout(() => {
+      expiryTimer = null;
+      const cur = store.get().session;
+      if (!cur?.authEnabled || !cur?.user || !Number.isFinite(cur.expiresAt)) return;
+      if (cur.expiresAt <= serverNow()) handleSessionExpired();
+      else scheduleSessionExpiry();
+    }, Math.min(remainMs, MAX_TIMEOUT_MS));
+  }
+
+  async function checkSessionAfterWsFailure(epoch) {
+    if (epoch !== sessionEpoch || loggingOut || sessionCheckCtrl) return;
+    const cur = store.get().session;
+    if (!cur?.authEnabled || !cur?.user) return;
+    const ctrl = new AbortController();
+    sessionCheckCtrl = ctrl;
+    try {
+      const fresh = await getJSON('/api/session', { signal: ctrl.signal });
+      if (epoch !== sessionEpoch || ctrl.signal.aborted) return;
+      if (fresh?.authEnabled && !fresh?.user) {
+        handleSessionExpired();
+      }
+    } catch {
+      // Lỗi mạng / AbortError: giữ nguyên trạng thái mất kết nối / dữ liệu cũ, không coi là hết phiên.
+    } finally {
+      if (sessionCheckCtrl === ctrl) sessionCheckCtrl = null;
+    }
+  }
+
   function openDataStream() {
     if (socket) return;
+    const epoch = sessionEpoch;
     socket = connectWs({
       url: wsUrl(),
-      onConn: (conn) => store.set({ conn }),
+      onConn(conn) {
+        if (epoch !== sessionEpoch) return;
+        store.set({ conn });
+      },
+      onAuthExpired() {
+        if (epoch !== sessionEpoch) return;
+        handleSessionExpired();
+      },
+      onReconnectFailed() {
+        checkSessionAfterWsFailure(epoch);
+      },
       onMessage(msg) {
+        if (epoch !== sessionEpoch) return;
         if (msg.at) syncServerTime(msg.at);
         const d = msg.data;
         switch (msg.type) {
           case 'hello':
             syncServerTime(d.serverTime);
+            scheduleSessionExpiry();
+            if (epoch !== sessionEpoch) return;
             store.set({ config: d.config, mode: d.mode, latest: d.latest, device: d.device, led: d.led, telegram: d.telegram ?? null });
             break;
           case 'reading':
@@ -106,9 +186,13 @@ async function boot() {
     socket = null;
   }
 
-  /** Xóa sạch dữ liệu nhạy cảm trên trình duyệt khi đăng xuất hoặc gặp 401. */
+  /** Xóa sạch dữ liệu nhạy cảm trên trình duyệt khi đăng xuất hoặc hết phiên. */
   function clearSensitiveState() {
+    sessionEpoch += 1;
+    clearSessionExpiryTimer();
+    abortSessionCheck();
     closeDataStream();
+    unmountDataPage();
     clearLedMemo();
     saveToken(null);
     const authEnabled = Boolean(store.get().session?.authEnabled);
@@ -119,6 +203,35 @@ async function boot() {
     });
   }
 
+  function broadcastLogout() {
+    try {
+      authChannel?.postMessage({ type: 'logout' });
+    } catch {
+      // Bỏ qua nếu kênh đã đóng.
+    }
+  }
+
+  function applyRemoteLogout() {
+    const ss = store.get().session;
+    if (!ss?.authEnabled) return;
+    if (!ss.user && !sessionExpired.isOpen()) return;
+    sessionExpired.close();
+    clearSensitiveState();
+    returnPath = '/giam-sat';
+    syncThemeLock();
+    router?.navigate('/dang-nhap', { replace: true });
+  }
+
+  function activateSession(data) {
+    sessionEpoch += 1;
+    store.set({
+      session: { authEnabled: true, user: data?.user ?? null, expiresAt: data?.expiresAt ?? null },
+    });
+    syncThemeLock();
+    scheduleSessionExpiry();
+    if (!isAuthRequired()) openDataStream();
+  }
+
   async function handleLogout() {
     if (loggingOut) return;
     const ss = store.get().session;
@@ -127,12 +240,15 @@ async function boot() {
       return;
     }
     loggingOut = true;
+    const logoutReq = postJSON('/api/auth/logout', {}).catch(() => {});
+    sessionExpired.close();
+    clearSensitiveState();
     try {
-      await postJSON('/api/auth/logout', {}).catch(() => {});
+      await logoutReq;
     } finally {
       loggingOut = false;
     }
-    clearSensitiveState();
+    broadcastLogout();
     returnPath = '/giam-sat';
     syncThemeLock();
     router?.navigate('/dang-nhap', { replace: true });
@@ -154,21 +270,17 @@ async function boot() {
     navigate: (to, o) => router?.navigate(to, o),
     onClose: () => syncThemeLock(),
     onLoginSuccess(data) {
-      store.set({
-        session: { authEnabled: true, user: data?.user ?? null, expiresAt: data?.expiresAt ?? null },
-      });
-      syncThemeLock();
-      openDataStream();
+      activateSession(data);
       const target = safeReturnPath(window.location.pathname + window.location.search + window.location.hash);
       router?.navigate(target, { replace: true });
     },
   });
 
-  // Gặp 401 từ API dữ liệu (trừ /api/auth/*) → xóa số liệu và mở hộp thoại hết phiên.
-  setUnauthorizedHandler(() => {
+  function handleSessionExpired() {
+    if (loggingOut) return;
     const ss = store.get().session;
-    if (!ss?.authEnabled || sessionExpired.isOpen()) return;
-    const prevUser = ss.user?.username ?? '';
+    if (!ss?.authEnabled || !ss?.user || sessionExpired.isOpen()) return;
+    const prevUser = ss.user.username ?? '';
     clearSensitiveState();
     setForceLight(true);
     sessionExpired.open({
@@ -178,17 +290,30 @@ async function boot() {
         router?.navigate('/dang-nhap', { replace: true });
       },
     });
+  }
+
+  // Đồng bộ đăng xuất từ tab khác qua BroadcastChannel('sc-auth') (không lưu token/mật khẩu).
+  authChannel?.addEventListener('message', (ev) => {
+    if (ev.data?.type === 'logout') applyRemoteLogout();
   });
+
+  // Gặp 401 từ API dữ liệu (trừ /api/auth/*) → xóa số liệu và mở hộp thoại hết phiên.
+  setUnauthorizedHandler(() => handleSessionExpired());
 
   // ---------- Trạng thái kết nối ----------
   function recompute() {
     const s = store.get();
+    const ss = s.session;
+    if (ss?.authEnabled && ss?.user && Number.isFinite(ss.expiresAt) && serverNow() >= ss.expiresAt) {
+      handleSessionExpired();
+      return;
+    }
     const { status } = deriveStatus({
       ws: s.conn.ws,
       latest: s.latest,
       device: s.device,
       now: serverNow(),
-      staleAfterS: s.config?.timing?.staleAfterS,
+      staleAfterS: effectiveStaleAfterS(s.device?.intervalS, s.config?.timing?.staleAfterS),
     });
     if (status !== s.status) store.set({ status });
   }
@@ -217,7 +342,8 @@ async function boot() {
   }
 
   if (!isAuthRequired()) {
-    openDataStream();
+    scheduleSessionExpiry();
+    if (!isAuthRequired()) openDataStream();
   }
 
   const authActions = {
@@ -235,14 +361,13 @@ async function boot() {
       router?.navigate('/dang-nhap');
     },
     onLoginSuccess(data) {
-      store.set({
-        session: { authEnabled: true, user: data?.user ?? null, expiresAt: data?.expiresAt ?? null },
-      });
-      openDataStream();
+      activateSession(data);
       const target = safeReturnPath(returnPath);
       returnPath = '/giam-sat';
       router?.navigate(target, { replace: true });
     },
+    onLogout: handleLogout,
+    onUnauthorized: handleSessionExpired,
   };
 
   // ---------- Router ----------
@@ -255,6 +380,7 @@ async function boot() {
 
       // Chưa đăng nhập khi AUTH_ENABLED=true → nhớ trang muốn vào, ẩn khung và về /dang-nhap.
       if (isAuthRequired() && !route.authShell) {
+        if (sessionExpired.isOpen()) sessionExpired.close();
         returnPath = safeReturnPath(url.pathname + url.search + url.hash);
         currentRoute = { authShell: true };
         setChromeHidden(true);
@@ -293,9 +419,19 @@ async function boot() {
       current?.unmount?.();
       pageEl.classList.remove('is-entering');
       pageEl.replaceChildren();
+      const mountEpoch = sessionEpoch;
+      const pageStore = {
+        get: store.get,
+        subscribe: store.subscribe,
+        set(patch) {
+          // Bỏ qua mọi phản hồi API đến muộn sau khi đã đăng xuất / đổi phiên.
+          if (mountEpoch !== sessionEpoch || isAuthRequired()) return;
+          store.set(patch);
+        },
+      };
       current = mod.default;
       current.mount(pageEl, {
-        store,
+        store: pageStore,
         t,
         url,
         route,

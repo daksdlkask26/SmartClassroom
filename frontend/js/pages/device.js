@@ -1,14 +1,21 @@
 // Thiết bị & WiFi (DK-13 / MB-13).
-// Bảng "Tình trạng thiết bị" lấy trực tiếp từ store (giả lập hoặc ESP32 thật): kết nối, bản tin cuối, chu kỳ gửi,
-// B·DHT22, C·MQ-135, D·LED (mô hình LED mới, plan.md L1), WiFi đang dùng.
+// Bảng "Tình trạng thiết bị" lấy trực tiếp từ store (giả lập hoặc ESP32 thật): kết nối, bản tin cuối, chu kỳ gửi
+// (có nhóm nút đổi nhanh tạm trên RAM để demo, reboot về 30 giây), B·DHT22, C·MQ-135, D·LED, WiFi đang dùng.
 // Khối "Đổi WiFi · nút BOOT (E)" là hướng dẫn tĩnh: web không điều khiển được nút BOOT hay portal WiFiManager.
+import { postJSON } from '../core/api.js';
+import { effectiveStaleAfterS, isLive } from '../core/connection.js';
 import { formatTime, NO_VALUE } from '../core/format.js';
 import { sensorRow, ledRow, portalName } from '../core/device-view.js';
 import { STATUS_VIEW } from '../components/statusbar.js';
+import { showToast } from '../components/toast.js';
 import { cells, esc, icon, setText } from '../components/dom.js';
 import { pageHead } from './_shared.js';
 
+const DEFAULT_INTERVAL_OPTIONS_S = [5, 10, 15, 20, 30, 60];
+
 let offs = [];
+let inflight = null;
+let alive = false;
 
 const ROWS = [
   ['conn', 'device.row.conn'],
@@ -19,12 +26,27 @@ const ROWS = [
   ['wifi', 'device.row.wifi'],
 ];
 
+function intervalOptions(s) {
+  const opts = s.config?.timing?.intervalOptionsS;
+  return Array.isArray(opts) && opts.length > 0 ? opts : DEFAULT_INTERVAL_OPTIONS_S;
+}
+
+function intervalControlsHtml(t, s) {
+  const buttons = intervalOptions(s).map((n) => `
+    <button class="ri-interval-opt" type="button" data-interval-opt="${n}"
+      aria-pressed="false" aria-label="${esc(t('device.interval.optAria', { n }))}">
+      ${esc(t('device.interval.opt', { n }))}
+    </button>`).join('');
+  return `<div class="ri-interval-opts" role="group" aria-label="${esc(t('device.interval.groupAria'))}" data-interval-group>${buttons}</div>`;
+}
+
 function statusTable(t, s) {
   const rows = ROWS.map(([key, label]) => `
     <div class="ri-dtable__row" data-row="${key}">
       <dt class="ri-dtable__label">${esc(t(label))}</dt>
       <dd class="ri-dtable__value">
         <p class="ri-dtable__main" data-main>${NO_VALUE}</p>
+        ${key === 'interval' ? intervalControlsHtml(t, s) : ''}
         <p class="ri-dtable__sub" data-sub></p>
       </dd>
     </div>`).join('');
@@ -105,7 +127,7 @@ function setRow(root, key, { main, sub = '', tone = '' }, { html = false } = {})
   row.dataset.tone = tone;
 }
 
-function render(root, s, t) {
+function render(root, s, t, sendingS) {
   // Kết nối: cùng 8 ô + nhãn với thanh trạng thái (HANDOFF §3.4)
   const view = STATUS_VIEW[s.status] ?? STATUS_VIEW.connecting;
   const connHtml = `<span class="ri-conn ri-conn--${view.cls}">${cells(view.cellsOn, view.sweep ? 'ri-cells--sweep' : '')}`
@@ -118,9 +140,22 @@ function render(root, s, t) {
     tone: view.cls,
   }, { html: true });
 
-  const intervalS = s.device?.intervalS ?? s.config?.timing?.intervalS ?? 30;
-  const staleS = s.config?.timing?.staleAfterS ?? 90;
-  setRow(root, 'interval', { main: t('device.interval.value', { n: intervalS }), sub: t('device.interval.note', { n: staleS }) });
+  const defaultS = s.config?.timing?.intervalS ?? 30;
+  const fastMaxMin = Math.max(1, Math.round((s.config?.timing?.fastIntervalMaxS ?? 900) / 60));
+  const intervalS = s.device?.intervalS ?? defaultS;
+  const staleS = effectiveStaleAfterS(s.device?.intervalS, s.config?.timing?.staleAfterS);
+  const canControl = isLive(s.status) && Boolean(s.device?.online);
+  setRow(root, 'interval', {
+    main: t('device.interval.value', { n: intervalS }),
+    sub: t(canControl ? 'device.interval.noteRam' : 'device.interval.noteOffline', { n: staleS, def: defaultS, min: fastMaxMin }),
+  });
+  for (const btn of root.querySelectorAll('[data-interval-opt]')) {
+    const val = Number(btn.dataset.intervalOpt);
+    btn.setAttribute('aria-pressed', String(val === intervalS));
+    btn.disabled = !canControl || sendingS !== null;
+    if (sendingS === val) btn.setAttribute('aria-busy', 'true');
+    else btn.removeAttribute('aria-busy');
+  }
 
   for (const sensor of ['dht22', 'mq135']) {
     const r = sensorRow(sensor, { status: s.status, latest: s.latest, t });
@@ -134,15 +169,61 @@ function render(root, s, t) {
 
 export default {
   mount(el, { store, t }) {
-    let deviceId = store.get().config?.deviceId;
+    alive = true;
+    let sendingS = null;
+    let layoutKey = `${store.get().config?.deviceId ?? ''}|${intervalOptions(store.get()).join(',')}`;
     el.innerHTML = template(t, store.get());
-    const renderAll = () => render(el, store.get(), t);
+    const renderAll = () => { if (alive) render(el, store.get(), t, sendingS); };
+
+    const onClick = async (e) => {
+      const btn = e.target.closest?.('[data-interval-opt]');
+      if (!btn || btn.disabled || sendingS !== null || !alive) return;
+      const nextS = Number(btn.dataset.intervalOpt);
+      const s = store.get();
+      const defaultS = s.config?.timing?.intervalS ?? 30;
+      const fastMaxMin = Math.max(1, Math.round((s.config?.timing?.fastIntervalMaxS ?? 900) / 60));
+      const currentS = s.device?.intervalS ?? defaultS;
+      if (!Number.isInteger(nextS) || nextS === currentS) return;
+
+      sendingS = nextS;
+      const ctrl = new AbortController();
+      inflight = ctrl;
+      renderAll();
+
+      try {
+        const { sentAt } = await postJSON('/api/device/interval', { intervalS: nextS }, { signal: ctrl.signal });
+        if (!alive) return;
+        showToast({
+          kind: 'sent',
+          id: 'device-interval',
+          title: t('device.interval.toast.sent', { n: nextS }),
+          body: t('device.interval.toast.body', { time: formatTime(sentAt), def: defaultS, min: fastMaxMin }),
+        });
+      } catch (err) {
+        if (!alive || err?.name === 'AbortError') return;
+        const code = err?.code ?? 'NETWORK';
+        const known = ['DEVICE_OFFLINE', 'MQTT_DOWN', 'INVALID_INTERVAL', 'NETWORK', 'UNAUTHORIZED'].includes(code);
+        showToast({
+          kind: 'failed',
+          id: 'device-interval',
+          title: t('device.interval.toast.failed'),
+          body: known ? t(`device.interval.err.${code}`) : t('device.interval.err.other', { code }),
+        });
+      } finally {
+        if (inflight === ctrl) inflight = null;
+        sendingS = null;
+        renderAll();
+      }
+    };
+    el.addEventListener('click', onClick);
 
     offs = [
-      // Mã thiết bị (tên WiFi cấu hình SmartClassroom-SC01) nằm trong khung tĩnh → dựng lại khi config đến sau
+      () => el.removeEventListener('click', onClick),
+      // Mã thiết bị hoặc danh sách mức chu kỳ đến sau qua `hello` → dựng lại khung tĩnh
       store.subscribe((s) => s.config, (c) => {
-        if (c?.deviceId === deviceId) return renderAll();
-        deviceId = c?.deviceId;
+        const nextKey = `${c?.deviceId ?? ''}|${intervalOptions(store.get()).join(',')}`;
+        if (nextKey === layoutKey) return renderAll();
+        layoutKey = nextKey;
         el.innerHTML = template(t, store.get());
         renderAll();
       }, { immediate: false }),
@@ -153,6 +234,9 @@ export default {
     ];
   },
   unmount() {
+    alive = false;
+    inflight?.abort();
+    inflight = null;
     offs.forEach((off) => off());
     offs = [];
   },

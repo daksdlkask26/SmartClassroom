@@ -12,7 +12,7 @@ import { parseStatus, parseTelemetry } from '../core/validate.js';
  * @param {Function} [deps.connect]  thay mqtt.connect khi kiểm thử
  */
 export function createMqttClient({ config, state, log, connect = mqtt.connect }) {
-  const { telemetry, status, ledCmd } = config.topics;
+  const { telemetry, status, ledCmd, configCmd } = config.topics;
   let connected = false;
   let warnedDown = false;
 
@@ -78,6 +78,12 @@ export function createMqttClient({ config, state, log, connect = mqtt.connect })
     publishLedCmd(cmd) {
       if (!connected) return Promise.reject(Object.assign(new Error('Chưa kết nối broker'), { code: 'MQTT_DOWN' }));
       return client.publishAsync(ledCmd, JSON.stringify(cmd), { qos: 1, retain: false });
+    },
+
+    /** Gửi lệnh cấu hình tạm thời (chu kỳ gửi telemetry trên RAM, không retained). */
+    publishConfigCmd(cmd) {
+      if (!connected) return Promise.reject(Object.assign(new Error('Chưa kết nối broker'), { code: 'MQTT_DOWN' }));
+      return client.publishAsync(configCmd, JSON.stringify(cmd), { qos: 1, retain: false });
     },
 
     end() {

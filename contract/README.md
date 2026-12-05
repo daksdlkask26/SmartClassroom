@@ -1,6 +1,6 @@
 # Hợp đồng dữ liệu — Smart Classroom · Nhóm 16
 
-**Phiên bản 0.4.0 · bản đề xuất · 29/11/2026** — chờ Thành và Tuấn xác nhận.
+**Phiên bản 0.5.0 · bản đề xuất · 05/12/2026** — chờ Thành và Tuấn xác nhận.
 
 Tài liệu này quy định dữ liệu đi giữa **ESP32 ↔ MQTT ↔ Backend ↔ Trình duyệt**. Đây là chỗ duy nhất cả ba người cùng phụ thuộc, nên:
 
@@ -40,6 +40,7 @@ Căn cứ: thuyết minh (mục 1.1–1.3, 2.3, 3.2) và bản bàn giao giao di
 | `smartclassroom/sc-01/status` | ESP32 → Backend | QoS 0 · **retained** | Ngay sau khi kết nối MQTT, và khi WiFi hoặc chế độ LED đổi |
 | `smartclassroom/sc-01/status` (LWT) | Broker → Backend | QoS 1 · **retained** | Broker tự gửi khi ESP32 rớt mạng đột ngột |
 | `smartclassroom/sc-01/led/cmd` | Backend → ESP32 | QoS 1 · **không** | Khi người dùng bấm Áp dụng bảng màu, hoặc dùng chế độ Kiểm tra đèn |
+| `smartclassroom/sc-01/config/cmd` | Backend → ESP32 | QoS 1 · **không** | Khi người dùng đổi tạm chu kỳ gửi telemetry trên trang Thiết bị (chỉ lưu RAM) |
 
 Ghi chú:
 
@@ -118,6 +119,18 @@ Mẫu: [`led-cmd.palette.json`](examples/led-cmd.palette.json), [`led-cmd.test.j
 - Không có độ sáng. Không điều khiển từng bóng (thuyết minh, ID 3).
 - **Không có xác nhận ngược.** Giao diện chỉ được ghi "Đã gửi …", không bao giờ ghi "đèn đã đổi" (HANDOFF §3.5).
 
+### 2.4 `config/cmd`: Backend → ESP32
+
+```json
+{ "v": 1, "intervalS": 5 }
+```
+
+- `intervalS` phải là số nguyên nằm trong `timing.intervalOptionsS` (`[5, 10, 15, 20, 30, 60]`).
+- **Không** retained và **chỉ lưu tạm trên RAM** của ESP32: khởi động lại tự quay về mặc định `timing.intervalS` (`30` giây) để tránh quên chế độ gửi nhanh gây tốn hạn mức ghi Firestore (20.000 lượt/ngày).
+- **Tự động quay về 30 giây:** nếu `intervalS < 30`, sau `timing.fastIntervalMaxS` (`900` giây = **15 phút**) kể từ lệnh đổi gần nhất, thiết bị tự quay về `30` giây và publish lại `status` với `intervalS: 30`. Mức `≥ 30` (`30`, `60`) không tự quay về cho tới khi khởi động lại.
+- Sau khi áp dụng, ESP32 publish lại `status` (retained) với `intervalS` mới để giao diện cập nhật đồng bộ. Khi đang chờ lâu hơn chu kỳ mới (ví dụ đổi `60` → `5` giây), rút ngắn lịch gửi kế tiếp ngay.
+- Mốc "Dữ liệu cũ" hiệu lực trên giao diện: `max(timing.staleAfterS, intervalS × 3)` (giữ `90` giây cho `5–30s`, nâng thành `180` giây khi chọn `60s`).
+
 ---
 
 ## 3. Hằng số: `system.json`
@@ -125,6 +138,8 @@ Mẫu: [`led-cmd.palette.json`](examples/led-cmd.palette.json), [`led-cmd.test.j
 | Khóa | Giá trị | Trạng thái |
 |---|---|---|
 | `timing.intervalS` | 30 giây | Đã chốt (HANDOFF) |
+| `timing.intervalOptionsS` | `[5, 10, 15, 20, 30, 60]` giây (tạm trong RAM khi demo) | **Đề xuất** (0.5.0) |
+| `timing.fastIntervalMaxS` | `900` giây (15 phút): tự quay về `30` giây khi chọn chu kỳ `< 30` giây | **Đề xuất** (0.5.0) |
 | `timing.staleAfterS` | 90 giây: giao diện báo "DỮ LIỆU CŨ" | Đã chốt (thuyết minh, HANDOFF) |
 | `timing.offlineAfterS` | 300 giây: coi là thiết bị ngoại tuyến | **Đề xuất** |
 | `metrics.*.scale` | Thang gauge: độ ẩm 0–100, nhiệt độ 10–40, CO₂ 400–2000 | CO₂ cần xem lại sau hiệu chuẩn |
@@ -186,6 +201,7 @@ Giao diện tự suy ra trạng thái thanh trên cùng (HANDOFF §3.4): **ĐANG
 | `GET /api/history` | **Tuấn (ID 5)** | `metric` = `humidity`/`temperature`/`co2`, `from`, `to` (ISO), `bucket` = `hour`/`day` | [`api.history.json`](examples/api.history.json), với `avg/min/max: null` và `n: 0` ở mốc trống |
 | `POST /api/led/palette` | Uy (ID 3) | `{ "palette": { … } }` | `202 { sentAt }` |
 | `POST /api/led/test` | Uy (ID 3) | `{ "mode":"test", "on":true, "color":"#…" }` hoặc `{ "mode":"auto" }` | `202 { sentAt }` |
+| `POST /api/device/interval` | Uy (ID 9) | `{ "intervalS": 5\|10\|15\|20\|30\|60 }` | `202 { sentAt, intervalS }` |
 | `GET /api/session` | Uy (ID 8, hiện là stub) | | `{ authEnabled: false, user: { username } }` |
 
 Lỗi dùng chung một dạng ([`api.error.json`](examples/api.error.json)): `{ "error": { "code": "…", "message": "…" } }`
@@ -194,7 +210,7 @@ Lỗi dùng chung một dạng ([`api.error.json`](examples/api.error.json)): `{
 |---|---|---|
 | 400 | `BAD_REQUEST` | Thiếu tham số, sai định dạng ngày |
 | 409 | `DEVICE_OFFLINE` | Gửi lệnh LED khi thiết bị ngoại tuyến (giao diện khóa nút, HANDOFF ST-09) |
-| 422 | `INVALID_PALETTE` / `INVALID_COLOR` | Thiếu màu, sai `#RRGGBB` |
+| 422 | `INVALID_PALETTE` / `INVALID_COLOR` / `INVALID_INTERVAL` | Thiếu màu, sai `#RRGGBB`, chu kỳ gửi ngoài danh sách cho phép |
 | 503 | `MQTT_DOWN` | Backend chưa kết nối được broker |
 
 `202 Accepted` nghĩa là **đã gửi lệnh**, không phải thiết bị đã làm theo.
@@ -325,3 +341,4 @@ Khung chat "ví dụ" trên trang Telegram của website dựng từ số liệu
 | 0.2.0 | 22/11/2026 | Thêm `bootId` tùy chọn vào `telemetry` và Reading; thêm mục 8.1 (lược đồ Firestore) và 8.2 (hạn mức). Chỉ thêm, bản tin cũ không có `bootId` vẫn hợp lệ |
 | 0.3.0 | 26/11/2026 | Thêm `telegram: { username }` vào tin `hello` và `/api/state`; thêm mục 8.3 (bot Telegram). Chỉ thêm, không ảnh hưởng firmware |
 | 0.4.0 | 29/11/2026 | Mục 8.3: đăng ký cần quản trị viên duyệt, `/stop` = tạm dừng, thêm `/nhietdo` `/khongkhi`, tin bot dạng HTML kèm mức TỐT / CẦN CHÚ Ý / CẢNH BÁO, API `/api/telegram/*`. `system.json → telegram` thêm `pendingMin`, `pendingMax`, `subscribersMax`; file dữ liệu bot lên phiên bản 2. Chỉ thêm, không ảnh hưởng firmware |
+| 0.5.0 | 05/12/2026 | Thêm topic `configCmd` (`smartclassroom/{deviceId}/config/cmd`, không retained), `timing.intervalOptionsS` (`[5, 10, 15, 20, 30, 60]`), `timing.fastIntervalMaxS` (`900` giây = 15 phút tự về 30 giây khi `< 30s`) và `POST /api/device/interval` để đổi tạm chu kỳ gửi telemetry trên RAM (phục vụ demo; reboot tự về 30 giây). Chỉ thêm, tương thích ngược |

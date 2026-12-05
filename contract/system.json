@@ -1,14 +1,17 @@
 {
-  "contractVersion": "0.4.0",
+  "contractVersion": "0.5.0",
   "messageVersion": 1,
   "deviceId": "sc-01",
   "topics": {
     "telemetry": "smartclassroom/{deviceId}/telemetry",
     "status": "smartclassroom/{deviceId}/status",
-    "ledCmd": "smartclassroom/{deviceId}/led/cmd"
+    "ledCmd": "smartclassroom/{deviceId}/led/cmd",
+    "configCmd": "smartclassroom/{deviceId}/config/cmd"
   },
   "timing": {
     "intervalS": 30,
+    "intervalOptionsS": [5, 10, 15, 20, 30, 60],
+    "fastIntervalMaxS": 900,
     "staleAfterS": 90,
     "offlineAfterS": 300
   },

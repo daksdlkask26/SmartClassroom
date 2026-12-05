@@ -70,3 +70,47 @@
 @media (max-width: 1023.98px) {
   .ri-themeopts { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- Phiên đăng nhập & Đổi mật khẩu (ID 8) ---------- */
+.ri-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+.ri-account-actions[hidden] { display: none; }
+
+.ri-account-pw__wrap {
+  max-width: 480px;
+}
+.ri-account-pw__wrap .ri-pw-rules {
+  background: var(--paper);
+}
+.ri-account-pw__wrap .ri-banner {
+  background: var(--paper);
+  border: var(--stroke-hair) solid var(--line);
+}
+.ri-account-pw__wrap .ri-banner--error {
+  border-bottom: 2px solid var(--accent-alert);
+}
+.ri-account-pw__wrap .ri-auth__notice {
+  border-bottom: 2px solid var(--accent-ok);
+}
+.ri-account-pw__note {
+  margin-top: 0;
+}
+.ri-account-pw__submit {
+  justify-self: start;
+  min-width: 140px;
+}
+
+@media (max-width: 639.98px) {
+  .ri-account-meta .ri-dtable__row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+    padding: var(--space-3);
+  }
+  .ri-account-meta .ri-dtable__label { padding-top: 0; }
+  .ri-account-pw__submit,
+  .ri-account-actions .ri-btn { width: 100%; }
+}

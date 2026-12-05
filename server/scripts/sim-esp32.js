@@ -25,6 +25,7 @@ const { values: args } = parseArgs({
     pass: { type: 'string' },
     device: { type: 'string' },
     interval: { type: 'string', default: String(contract.timing.intervalS) },
+    'fast-max-s': { type: 'string', default: String(contract.timing.fastIntervalMaxS ?? 900) },
     scenario: { type: 'string', default: 'normal' },
     count: { type: 'string' },
     'no-levels': { type: 'boolean', default: false },
@@ -58,7 +59,11 @@ try {
   process.exit(2);
 }
 
-const intervalMs = Math.max(0.5, Number(args.interval)) * 1000;
+const defaultIntervalS = contract.timing.intervalS ?? 30;
+let intervalMs = Math.max(0.5, Number(args.interval)) * 1000;
+const fastMaxS = Number(args['fast-max-s']);
+const fastMaxMs = (Number.isFinite(fastMaxS) && fastMaxS > 0 ? fastMaxS : (contract.timing.fastIntervalMaxS ?? 900)) * 1000;
+const allowedIntervalsS = new Set(contract.timing.intervalOptionsS ?? [5, 10, 15, 20, 30, 60]);
 const maxCount = args.count ? Number(args.count) : Infinity;
 const topic = Object.fromEntries(
   Object.entries(contract.topics).map(([k, t]) => [k, t.replace('{deviceId}', deviceId)]),
@@ -88,6 +93,7 @@ function printHelp() {
 // ---------- MQTT ----------
 let client = null;
 let timer = null;
+let fastRevertTimer = null;
 let paused = false;
 let sent = 0;
 
@@ -126,16 +132,52 @@ function connect() {
     say(`Đã kết nối ${brokerAddress} với tên ${deviceId}-sim`);
     publishStatus();
     client.subscribe(topic.ledCmd, { qos: 1 });
+    if (topic.configCmd) client.subscribe(topic.configCmd, { qos: 1 });
     clearInterval(timer);
     // Chờ một chút rồi mới gửi telemetry: broker aedes làm mất bản tin retained nếu ngay sau đó
     // có bản tin thường (xem dev-broker.js). HiveMQ không bị, nhưng chờ cũng vô hại.
     setTimeout(() => {
       publishTelemetry();
+      clearInterval(timer);
       timer = setInterval(publishTelemetry, intervalMs);
     }, 300);
   });
 
   client.on('message', (t, payload) => {
+    if (topic.configCmd && t === topic.configCmd) {
+      let cmd;
+      try { cmd = JSON.parse(payload.toString()); } catch { return say('Nhận config/cmd hỏng, bỏ qua'); }
+      if (cmd?.v !== 1 || !Number.isInteger(cmd?.intervalS) || !allowedIntervalsS.has(cmd.intervalS)) {
+        return say(`Nhận config/cmd không hợp lệ, bỏ qua: ${payload}`);
+      }
+      const nextMs = cmd.intervalS * 1000;
+      const changed = nextMs !== intervalMs;
+      intervalMs = nextMs;
+      if (timer) {
+        clearInterval(timer);
+        timer = setInterval(publishTelemetry, intervalMs);
+      }
+      clearTimeout(fastRevertTimer);
+      fastRevertTimer = null;
+      if (cmd.intervalS < defaultIntervalS) {
+        fastRevertTimer = setTimeout(() => {
+          fastRevertTimer = null;
+          if (intervalMs === defaultIntervalS * 1000) return;
+          intervalMs = defaultIntervalS * 1000;
+          if (timer) {
+            clearInterval(timer);
+            timer = setInterval(publishTelemetry, intervalMs);
+          }
+          say(`Hết ${Math.round(fastMaxMs / 1000)} giây chế độ gửi nhanh, tự quay về ${defaultIntervalS} giây`);
+          if (client?.connected) publishStatus();
+        }, fastMaxMs);
+        say(`Nhận lệnh đổi chu kỳ gửi: mỗi ${cmd.intervalS} giây (tạm trên RAM, tự về ${defaultIntervalS} giây sau ${Math.round(fastMaxMs / 1000)} giây)`);
+      } else {
+        say(`Nhận lệnh đổi chu kỳ gửi: mỗi ${cmd.intervalS} giây (tạm trên RAM)`);
+      }
+      if (changed) publishStatus();
+      return;
+    }
     if (t !== topic.ledCmd) return;
     let cmd;
     try { cmd = JSON.parse(payload.toString()); } catch { return say('Nhận led/cmd hỏng, bỏ qua'); }
@@ -193,6 +235,7 @@ async function runScenario(name) {
 
 function quit(asCrash = true) {
   clearInterval(timer);
+  clearTimeout(fastRevertTimer);
   if (client) client.end(asCrash); // q: như rút điện → LWT; --count: thoát êm
   setTimeout(() => process.exit(0), 300);
 }

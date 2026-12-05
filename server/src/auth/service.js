@@ -25,7 +25,7 @@ export class AuthError extends Error {
   }
 }
 
-function hashToken(token) {
+export function hashToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
@@ -79,6 +79,12 @@ export function createAuthService({ file, ttlS = 7200, now = () => Date.now() })
   const findUserByUsernameStmt = db.prepare(
     'SELECT id, username, password_hash, role FROM users WHERE username = ?',
   );
+  const findUserByIdStmt = db.prepare(
+    'SELECT id, username, password_hash, role FROM users WHERE id = ?',
+  );
+  const updatePasswordStmt = db.prepare(
+    'UPDATE users SET password_hash = ? WHERE id = ?',
+  );
   const insertSessionStmt = db.prepare(
     'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)',
   );
@@ -88,6 +94,14 @@ export function createAuthService({ file, ttlS = 7200, now = () => Date.now() })
     JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ?
   `);
+  const listUserSessionsStmt = db.prepare('SELECT token_hash FROM sessions WHERE user_id = ?');
+  const deleteUserSessionsStmt = db.prepare('DELETE FROM sessions WHERE user_id = ?');
+  const listOtherSessionsStmt = db.prepare(
+    'SELECT token_hash FROM sessions WHERE user_id = ? AND token_hash <> ?',
+  );
+  const deleteOtherSessionsStmt = db.prepare(
+    'DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?',
+  );
   const deleteSessionStmt = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
   const pruneExpiredSessionsStmt = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
 
@@ -180,6 +194,69 @@ export function createAuthService({ file, ttlS = 7200, now = () => Date.now() })
         },
         expiresAt: Number(row.expires_at),
       };
+    },
+
+    /**
+     * Đổi mật khẩu và xóa mọi phiên KHÁC của user (giữ phiên ứng với keepToken nếu có).
+     * Trả danh sách tokenHash bị thu hồi để server đóng các WebSocket tương ứng (mã 4401).
+     */
+    async changePassword(userId, currentPassword, newPassword, keepToken = null) {
+      if (!Number.isInteger(userId) || userId <= 0) {
+        throw new AuthError('INVALID_CREDENTIALS', 401, INVALID_LOGIN_MSG);
+      }
+      if (typeof currentPassword !== 'string' || currentPassword.length === 0) {
+        throw new AuthError('VALIDATION_ERROR', 422, 'Vui lòng nhập mật khẩu hiện tại.', {
+          field: 'currentPassword', reason: 'PASSWORD_REQUIRED',
+        });
+      }
+      if (typeof newPassword !== 'string') {
+        throw new AuthError('VALIDATION_ERROR', 422, 'Mật khẩu mới không hợp lệ.', {
+          field: 'newPassword', reason: 'PASSWORD_REQUIRED',
+        });
+      }
+
+      const row = findUserByIdStmt.get(userId);
+      if (!row) {
+        throw new AuthError('INVALID_CREDENTIALS', 401, INVALID_LOGIN_MSG);
+      }
+
+      const matched = await verifyPassword(currentPassword, row.password_hash);
+      if (!matched) {
+        throw new AuthError('INVALID_CREDENTIALS', 401, 'Mật khẩu hiện tại chưa đúng.');
+      }
+
+      const p = validateRegisterPassword(newPassword, row.username);
+      if (!p.ok) {
+        throw new AuthError('VALIDATION_ERROR', 422, 'Mật khẩu mới chưa đạt quy tắc.', {
+          field: 'newPassword', reason: p.code,
+        });
+      }
+      if (newPassword === currentPassword) {
+        throw new AuthError('VALIDATION_ERROR', 422, 'Mật khẩu mới phải khác mật khẩu hiện tại.', {
+          field: 'newPassword', reason: 'PASSWORD_SAME_AS_CURRENT',
+        });
+      }
+
+      const nextHash = await hashPassword(newPassword);
+      const keepHash = typeof keepToken === 'string' && keepToken.length > 0 ? hashToken(keepToken) : null;
+      let revokedRows;
+      db.exec('BEGIN IMMEDIATE;');
+      try {
+        updatePasswordStmt.run(nextHash, row.id);
+        if (keepHash) {
+          revokedRows = listOtherSessionsStmt.all(row.id, keepHash);
+          deleteOtherSessionsStmt.run(row.id, keepHash);
+        } else {
+          revokedRows = listUserSessionsStmt.all(row.id);
+          deleteUserSessionsStmt.run(row.id);
+        }
+        db.exec('COMMIT;');
+      } catch (err) {
+        db.exec('ROLLBACK;');
+        throw err;
+      }
+
+      return { revokedTokenHashes: revokedRows.map((r) => r.token_hash) };
     },
 
     /** Thu hồi phiên theo token thô; gọi lặp lại không ném lỗi. */
