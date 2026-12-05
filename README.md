@@ -16,7 +16,7 @@ ESP32 DevKitC của dự án cần Wi-Fi **2,4 GHz**. Nếu router tách hai bă
 
 Cài **Arduino IDE 2** và gói board **esp32 by Espressif Systems** trong **Boards Manager**. Tài liệu firmware dùng bản **3.3.12**. Chọn board **ESP32 Dev Module**. Nếu chưa thấy gói Espressif, thêm URL này vào **File → Preferences → Additional Boards Manager URLs** rồi mở lại Boards Manager. [Chỉ mục board Espressif](https://espressif.github.io/arduino-esp32/package_esp32_index.json)
 
-Trong **Library Manager**, cài các thư viện dưới đây. Sketch đầy đủ cần cả năm thư viện khi biên dịch, kể cả lúc chỉ gắn DHT22 để thử.
+Trong **Tools → Partition Scheme**, chọn **Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)**. Cài các thư viện dưới đây trong **Library Manager**, kể cả lúc chỉ gắn DHT22 để thử.
 
 | Thư viện | Phiên bản | Dùng cho |
 | --- | --- | --- |
@@ -25,12 +25,13 @@ Trong **Library Manager**, cài các thư viện dưới đây. Sketch đầy đ
 | PubSubClient | 2.8 | Kết nối MQTT |
 | Adafruit NeoPixel | 1.15.6 | Điều khiển WS2812 |
 | ArduinoJson (Benoit Blanchon) | 7.4.3 | Đọc lệnh JSON cho LED |
+| WiFiManager (tzapu) | 2.0.17 | Cấu hình Wi-Fi qua portal ESP32 |
 
 MQ-135 dùng ADC của ESP32. Khi gắn cảm biến, nối `AO` đến `GPIO34` qua cầu chia áp. DHT22 nối `DATA` vào `GPIO4`. [Sơ đồ chân và hướng dẫn đấu dây](firmware/README.md#sơ-đồ-chân-esp32-devkit-38-chân)
 
 #### 2. Tạo file cấu hình
 
-Nếu chưa có `firmware/include/secrets.h`, sao chép file mẫu. Điền tên và mật khẩu Wi-Fi 2,4 GHz rồi cấu hình MQTT ở bước 3.
+Nếu chưa có `firmware/include/secrets.h`, sao chép file mẫu. Điền thông tin MQTT ở bước 3. Tên và mật khẩu Wi-Fi 2,4 GHz được nhập qua portal của ESP32 sau khi nạp.
 
 ```powershell
 cd D:\SmartClassroom
@@ -65,8 +66,6 @@ Trình duyệt mở SmartClassroom ở `http://localhost:3000` và nhận dữ l
 #pragma once
 
 namespace secrets {
-constexpr char wifiSsid[] = "TEN_WIFI_2_4_GHZ";
-constexpr char wifiPassword[] = "MAT_KHAU_WIFI";
 constexpr char mqttHost[] = "your-cluster.a01.euc1.aws.hivemq.cloud";
 constexpr unsigned int mqttPort = 8883;
 constexpr char mqttUsername[] = "USER_MQTT_ESP32";
@@ -113,7 +112,7 @@ npm start
 
 Kiểm tra [trạng thái backend](http://localhost:3000/api/health). Kết quả cần có `"mode":"live"` và `"mqtt":"connected"`. Trên máy tính chạy backend, mở [SmartClassroom](http://localhost:3000). Trên điện thoại cùng mạng, mở `http://<IP-máy-tính>:3000`.
 
-Gom lại sketch từ thư mục gốc mỗi lần sửa `firmware/src/` hoặc `firmware/include/`, bao gồm khi đổi broker hoặc Wi-Fi trong `secrets.h`.
+Gom lại sketch từ thư mục gốc mỗi lần sửa `firmware/src/` hoặc `firmware/include/`, bao gồm khi đổi broker trong `secrets.h`.
 
 ```powershell
 cd D:\SmartClassroom
@@ -123,6 +122,8 @@ node firmware/script/sync-sketch.cjs
 Mở `firmware/smartclassroom/smartclassroom.ino` trong Arduino IDE, chọn **ESP32 Dev Module** và cổng COM của ESP32, sau đó bấm **Verify** rồi **Upload**. Khi gom sketch cho broker LAN, có thể bỏ qua cảnh báo `mqttUsername` và `mqttPassword` còn trống.
 
 Nếu MQ-135 đang đếm 48 giờ làm nóng lần đầu, chờ ESP32 lưu mốc vào flash trước khi bấm **Upload**, vì thao tác nạp sẽ khởi động lại board.
+
+Nếu ESP32 chưa lưu mạng Wi-Fi, kết nối điện thoại hoặc máy tính vào **`SmartClassroom-SC01`**, mở [portal cấu hình](http://192.168.4.1) rồi chọn mạng Wi-Fi **2,4 GHz** và nhập mật khẩu. Để đổi mạng sau này, khi ESP32 đang chạy, giữ **BOOT** khoảng 5 giây rồi thả. [Hướng dẫn portal Wi-Fi](firmware/README.md#wifi-id-10)
 
 Mở **Serial Monitor ở 115200 baud**. Kiểm tra lần lượt `[wifi] đã kết nối`, `[mqtt] đã kết nối` và `[telemetry] đã gửi`. Khi `sensors.dht22` là `ok`, web sẽ hiển thị nhiệt độ và độ ẩm. Nếu MQ-135 báo `warming`, dùng lệnh `mq135 status` với chế độ xuống dòng **Newline** để xem tín hiệu ADC và trạng thái làm nóng hoặc hiệu chuẩn. [Hướng dẫn làm nóng và hiệu chuẩn MQ-135](firmware/README.md)
 
