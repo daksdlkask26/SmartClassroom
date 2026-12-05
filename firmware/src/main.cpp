@@ -9,6 +9,7 @@
 //   - wifi_setup.*     Thành (ID 10) cấu hình WiFi qua portal, nút BOOT để đổi mạng
 
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -41,7 +42,10 @@ constexpr char kFirmwareVersion[] = "0.1.0";
 constexpr char kDeviceId[] = "sc-01";
 constexpr unsigned long kSensorIntervalMs = 5UL * 1000UL;       // Nhịp đọc cảm biến cục bộ cho LED (độc lập publish)
 constexpr unsigned long kFirstSensorReadDelayMs = 2500UL;       // DHT22 cần ~2 giây sau khi cấp nguồn
-constexpr unsigned long kTelemetryIntervalMs = 30UL * 1000UL;   // timing.intervalS
+constexpr uint16_t kDefaultTelemetryIntervalS = 30;             // timing.intervalS (reboot luôn quay về 30s)
+constexpr uint16_t kAllowedIntervalsS[] = {5, 10, 15, 20, 30, 60}; // timing.intervalOptionsS
+constexpr unsigned long kFastIntervalMaxMs = 900UL * 1000UL;    // timing.fastIntervalMaxS (15 phút tự về 30s)
+constexpr unsigned int kMaxConfigPayloadBytes = 128;
 constexpr unsigned long kFirstTelemetryDelayMs = 3000UL;
 constexpr unsigned long kMqttRetryMinMs = 5UL * 1000UL;         // Backoff nối lại MQTT khi mất mạng: 5s -> 10s -> ... -> 60s
 constexpr unsigned long kMqttRetryMaxMs = 60UL * 1000UL;
@@ -59,8 +63,15 @@ PubSubClient mqtt(kMqttUsesTls ? static_cast<Client&>(secureClient) : static_cas
 char telemetryTopic[64];
 char statusTopic[64];
 char ledCmdTopic[64];
+char configCmdTopic[64];
 char clientId[32];
 char bootId[9];
+
+// Chu kỳ gửi telemetry hiện hành (chỉ lưu tạm trên RAM; khởi động lại tự về kDefaultTelemetryIntervalS = 30s).
+// Nếu < 30s thì sau kFastIntervalMaxMs (15 phút) kể từ lệnh đổi gần nhất tự quay về 30s để bảo vệ quota Firestore.
+uint16_t telemetryIntervalS = kDefaultTelemetryIntervalS;
+bool fastIntervalActive = false;
+unsigned long fastIntervalRevertAt = 0;
 
 // Khởi tạo chưa hợp lệ cho tới lần đọc thật đầu tiên (không tô xanh giả).
 sc::Readings latestReadings{{false, 0.0f, 0.0f}, {false, 0, "warming"}};
@@ -90,15 +101,86 @@ void jsonLevel(led_logic::Level level, char* out, size_t outSize) {
     }
 }
 
-void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
-    if (std::strcmp(topic, ledCmdTopic) != 0) {
+bool isAllowedIntervalS(long value) {
+    for (uint16_t opt : kAllowedIntervalsS) {
+        if (value == static_cast<long>(opt)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void handleConfigCommand(const uint8_t* payload, unsigned int length) {
+    if (payload == nullptr || length == 0 || length > kMaxConfigPayloadBytes) {
+        Serial.printf("[config] bỏ lệnh: độ dài không hợp lệ (%u byte)\n", length);
         return;
     }
-    const char* prevMode = led_strip::mode();
-    led_strip::handleCommand(payload, length);
-    // Đánh dấu gửi lại status.ledMode ở vòng loop() kế tiếp (tránh publish lồng trong callback).
-    if (std::strcmp(prevMode, led_strip::mode()) != 0) {
+    JsonDocument doc;
+    const DeserializationError err = deserializeJson(doc, payload, length);
+    if (err || !doc.is<JsonObject>()) {
+        Serial.println("[config] bỏ lệnh: JSON không hợp lệ");
+        return;
+    }
+    const JsonVariantConst vField = doc["v"];
+    if (!vField.is<long>() || vField.is<bool>() || vField.as<long>() != 1) {
+        Serial.println("[config] bỏ lệnh: thiếu hoặc sai phiên bản v=1");
+        return;
+    }
+    const JsonVariantConst iv = doc["intervalS"];
+    if (!iv.is<long>() || iv.is<bool>()) {
+        Serial.println("[config] bỏ lệnh: intervalS không phải số nguyên");
+        return;
+    }
+    const long val = iv.as<long>();
+    if (!isAllowedIntervalS(val)) {
+        Serial.printf("[config] bỏ lệnh: intervalS=%ld ngoài danh sách cho phép\n", val);
+        return;
+    }
+
+    const uint16_t nextS = static_cast<uint16_t>(val);
+    const bool changed = (nextS != telemetryIntervalS);
+    telemetryIntervalS = nextS;
+
+    const unsigned long now = millis();
+    if (telemetryIntervalS < kDefaultTelemetryIntervalS) {
+        fastIntervalActive = true;
+        fastIntervalRevertAt = now + kFastIntervalMaxMs;
+    } else {
+        fastIntervalActive = false;
+    }
+
+    // Nếu đang đợi lâu hơn chu kỳ mới (vd đổi 60s → 5s), rút ngắn lịch gửi kế tiếp ngay.
+    const unsigned long nextMs = static_cast<unsigned long>(telemetryIntervalS) * 1000UL;
+    if (static_cast<long>(nextTelemetryAt - now) > static_cast<long>(nextMs)) {
+        nextTelemetryAt = now + nextMs;
+    }
+    if (changed) {
         statusDirty = true;
+        if (fastIntervalActive) {
+            Serial.printf("[config] đổi tạm chu kỳ gửi thành %u giây (RAM, tự về %u giây sau %lu phút hoặc khi reboot)\n",
+                          static_cast<unsigned>(telemetryIntervalS),
+                          static_cast<unsigned>(kDefaultTelemetryIntervalS),
+                          kFastIntervalMaxMs / 60000UL);
+        } else {
+            Serial.printf("[config] đổi tạm chu kỳ gửi thành %u giây (RAM, reboot về %u giây)\n",
+                          static_cast<unsigned>(telemetryIntervalS),
+                          static_cast<unsigned>(kDefaultTelemetryIntervalS));
+        }
+    }
+}
+
+void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
+    if (std::strcmp(topic, ledCmdTopic) == 0) {
+        const char* prevMode = led_strip::mode();
+        led_strip::handleCommand(payload, length);
+        // Đánh dấu gửi lại status.ledMode ở vòng loop() kế tiếp (tránh publish lồng trong callback).
+        if (std::strcmp(prevMode, led_strip::mode()) != 0) {
+            statusDirty = true;
+        }
+        return;
+    }
+    if (std::strcmp(topic, configCmdTopic) == 0) {
+        handleConfigCommand(payload, length);
     }
 }
 
@@ -125,6 +207,7 @@ void buildIdentifiers() {
     std::snprintf(telemetryTopic, sizeof telemetryTopic, "smartclassroom/%s/telemetry", kDeviceId);
     std::snprintf(statusTopic, sizeof statusTopic, "smartclassroom/%s/status", kDeviceId);
     std::snprintf(ledCmdTopic, sizeof ledCmdTopic, "smartclassroom/%s/led/cmd", kDeviceId);
+    std::snprintf(configCmdTopic, sizeof configCmdTopic, "smartclassroom/%s/config/cmd", kDeviceId);
     std::snprintf(clientId, sizeof clientId, "%s-esp32", kDeviceId);
     // Mã ngẫu nhiên mỗi lần khởi động, để Firestore không đè bản ghi của hai lần chạy cùng seq.
     std::snprintf(bootId, sizeof bootId, "%08lx", static_cast<unsigned long>(esp_random()));
@@ -154,7 +237,7 @@ bool publishStatusOnline() {
     const int n = std::snprintf(payload, sizeof payload,
                                 "{\"v\":1,\"online\":true,\"fw\":\"%s\",\"intervalS\":%lu,"
                                 "\"ssid\":\"%s\",\"rssi\":%d,\"ledMode\":\"%s\"}",
-                                kFirmwareVersion, kTelemetryIntervalMs / 1000UL, ssid, WiFi.RSSI(),
+                                kFirmwareVersion, static_cast<unsigned long>(telemetryIntervalS), ssid, WiFi.RSSI(),
                                 led_strip::mode());
     if (n <= 0 || static_cast<size_t>(n) >= sizeof payload) {
         return false;
@@ -173,6 +256,7 @@ bool connectMqtt() {
     }
     Serial.println("[mqtt] đã kết nối");
     mqtt.subscribe(ledCmdTopic, 1);
+    mqtt.subscribe(configCmdTopic, 1);
     if (!publishStatusOnline()) {
         Serial.println("[mqtt] gửi status thất bại");
         statusDirty = true;
@@ -327,6 +411,14 @@ void loop() {
     const unsigned long now = millis();
 
     // 1. Nhịp cục bộ: luôn chạy đều dù mất WiFi, NTP hay MQTT.
+    if (fastIntervalActive && isDue(now, fastIntervalRevertAt)) {
+        fastIntervalActive = false;
+        telemetryIntervalS = kDefaultTelemetryIntervalS;
+        statusDirty = true;
+        Serial.printf("[config] hết %lu phút chế độ gửi nhanh, tự quay về %u giây\n",
+                      kFastIntervalMaxMs / 60000UL,
+                      static_cast<unsigned>(kDefaultTelemetryIntervalS));
+    }
     mq135_sensor::update();
     if (isDue(now, nextSensorReadAt)) {
         sampleSensors();
@@ -346,7 +438,7 @@ void loop() {
         }
         if (hasReadSensors && isDue(now, nextTelemetryAt)) {
             publishTelemetry();
-            nextTelemetryAt = now + kTelemetryIntervalMs;
+            nextTelemetryAt = now + static_cast<unsigned long>(telemetryIntervalS) * 1000UL;
         }
     }
 

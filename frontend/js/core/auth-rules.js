@@ -112,6 +112,42 @@ export function validateRegisterForm({ username, password, confirmPassword }) {
   };
 }
 
+/** Đánh giá 4 quy tắc mật khẩu mới khi đổi mật khẩu (3 quy tắc chung + khác mật khẩu hiện tại). */
+export function evaluateChangePasswordRules(newPassword, username = '', currentPassword = '') {
+  const base = evaluatePasswordRules(newPassword, username);
+  const next = typeof newPassword === 'string' ? newPassword : String(newPassword ?? '');
+  const cur = typeof currentPassword === 'string' ? currentPassword : String(currentPassword ?? '');
+  const notCurrent = next.length > 0 && (cur.length === 0 || next !== cur);
+  return {
+    ...base,
+    notCurrent,
+    allMet: base.allMet && notCurrent,
+  };
+}
+
+/**
+ * Kiểm tra đầu vào form Đổi mật khẩu (không trim hay biến đổi mật khẩu).
+ */
+export function validateChangePasswordForm({ username = '', currentPassword, newPassword, confirmPassword }) {
+  const cur = typeof currentPassword === 'string' ? currentPassword : String(currentPassword ?? '');
+  const next = typeof newPassword === 'string' ? newPassword : String(newPassword ?? '');
+  const cf = typeof confirmPassword === 'string' ? confirmPassword : String(confirmPassword ?? '');
+  const p = validateRegisterPassword(next, username);
+  const c = validateConfirmPassword(next, cf);
+  const rules = evaluateChangePasswordRules(next, username, cur);
+  const errors = {};
+  if (cur.length === 0) errors.currentPassword = 'PASSWORD_REQUIRED';
+  if (!p.ok) errors.newPassword = p.code;
+  else if (cur.length > 0 && next === cur) errors.newPassword = 'PASSWORD_SAME_AS_CURRENT';
+  if (!c.ok) errors.confirmPassword = c.code;
+  return {
+    ok: Object.keys(errors).length === 0,
+    values: { currentPassword: cur, newPassword: next },
+    errors,
+    rules,
+  };
+}
+
 /** Ánh xạ mã lỗi kiểm tra trường sang khóa chuỗi trong vi.json. */
 export const AUTH_FIELD_ERROR_KEYS = Object.freeze({
   USERNAME_REQUIRED: 'auth.err.usernameRequired',
@@ -121,6 +157,7 @@ export const AUTH_FIELD_ERROR_KEYS = Object.freeze({
   PASSWORD_LENGTH: 'auth.err.passwordLength',
   PASSWORD_COMPLEXITY: 'auth.err.passwordComplexity',
   PASSWORD_SAME_AS_USERNAME: 'auth.err.passwordSameAsUsername',
+  PASSWORD_SAME_AS_CURRENT: 'auth.err.passwordSameAsCurrent',
   CONFIRM_REQUIRED: 'auth.err.confirmRequired',
   CONFIRM_MISMATCH: 'auth.confirmMismatch',
 });
@@ -158,4 +195,26 @@ export function mapRegisterApiError(err) {
     return { key: 'auth.err.network', field: null };
   }
   return { key: 'auth.err.generic', field: null };
+}
+
+/** Ánh xạ lỗi API POST /api/auth/password (phân biệt UNAUTHORIZED hết phiên với INVALID_CREDENTIALS sai mật khẩu cũ). */
+export function mapChangePasswordApiError(err) {
+  const status = err?.status ?? 0;
+  const code = err?.code ?? '';
+  if (status === 401 && code === 'UNAUTHORIZED') {
+    return { key: 'auth.expired', field: null, sessionExpired: true };
+  }
+  if (status === 401 || code === 'INVALID_CREDENTIALS') {
+    return { key: 'account.password.wrongCurrent', field: 'currentPassword', sessionExpired: false };
+  }
+  if (status === 422 || code === 'VALIDATION_ERROR') {
+    return { key: 'auth.err.invalidInput', field: null, sessionExpired: false };
+  }
+  if (status === 429 || code === 'RATE_LIMITED') {
+    return { key: 'auth.err.tooMany', field: null, sessionExpired: false };
+  }
+  if (status === 0 || code === 'NETWORK') {
+    return { key: 'auth.err.network', field: null, sessionExpired: false };
+  }
+  return { key: 'auth.err.generic', field: null, sessionExpired: false };
 }

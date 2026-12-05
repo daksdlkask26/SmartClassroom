@@ -53,12 +53,15 @@ export async function startServer({ config, log, host, pluginsDir }) {
 
   const mqttClient = createMqttClient({ config, state, log: log.child('mqtt') });
 
+  let ws = null;
   const app = createApp({
     config, log: log.child('http'), getMqttStatus: mqttClient.status, state, history,
-    publishLedCmd: mqttClient.publishLedCmd, authService, loginLimiter,
+    publishLedCmd: mqttClient.publishLedCmd, publishConfigCmd: mqttClient.publishConfigCmd,
+    authService, loginLimiter,
+    onLogout: (tokenHash) => ws?.closeSession(tokenHash),
   });
   const server = http.createServer(app);
-  const ws = createWsServer({
+  ws = createWsServer({
     server, state, bus, config, log: log.child('ws'), authorize: authorizeUpgrade({ config, authService }),
   });
 

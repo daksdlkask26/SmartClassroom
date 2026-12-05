@@ -1,7 +1,9 @@
 // Kết nối WebSocket /ws (contract mục 5): chỉ nhận, không gửi lệnh.
 // Đứt thì tự nối lại theo lũy tiến 5 → 10 → 20 → 30 giây (HANDOFF §3.4); có nút "Thử lại" để nối ngay.
+// Riêng mã đóng 4401 (phiên hết hạn / đã đăng xuất) thì dừng hẳn, không tự kết nối lại.
 
 export const RETRY_DELAYS_S = [5, 10, 20, 30];
+export const WS_CLOSE_AUTH_EXPIRED = 4401;
 
 /**
  * @param {object} opts
@@ -9,13 +11,31 @@ export const RETRY_DELAYS_S = [5, 10, 20, 30];
  * @param {(msg: {type: string, at: string, data: any}) => void} opts.onMessage
  * @param {(conn: {ws: 'connecting'|'open'|'closed', retryAt: number|null}) => void} opts.onConn
  *        retryAt: giờ máy (ms) của lần thử lại kế tiếp; null khi đang thử
+ * @param {(info: {code: number, reason: string}) => void} [opts.onAuthExpired]
+ *        Gọi khi máy chủ đóng socket với mã 4401 (không tự kết nối lại)
+ * @param {() => void} [opts.onReconnectFailed]
+ *        Gọi khi một lần mở/nối lại thất bại trước khi vào trạng thái open (để tra GET /api/session)
  */
-export function connectWs({ url, onMessage, onConn, delaysS = RETRY_DELAYS_S }) {
+export function connectWs({
+  url,
+  onMessage,
+  onConn,
+  onAuthExpired,
+  onReconnectFailed,
+  delaysS = RETRY_DELAYS_S,
+}) {
   let socket = null;
   let failures = 0;
   let everOpened = false;
   let timer = null;
   let stopped = false;
+
+  function stop() {
+    stopped = true;
+    clearTimeout(timer);
+    timer = null;
+    window.removeEventListener('online', onOnline);
+  }
 
   function open() {
     clearTimeout(timer);
@@ -29,12 +49,15 @@ export function connectWs({ url, onMessage, onConn, delaysS = RETRY_DELAYS_S }) 
       ws = new WebSocket(url);
     } catch {
       scheduleRetry();
+      onReconnectFailed?.();
       return;
     }
     socket = ws;
+    let opened = false;
 
     ws.addEventListener('open', () => {
       if (socket !== ws) return;
+      opened = true;
       everOpened = true;
       failures = 0;
       onConn({ ws: 'open', retryAt: null });
@@ -51,10 +74,17 @@ export function connectWs({ url, onMessage, onConn, delaysS = RETRY_DELAYS_S }) 
       if (msg && typeof msg.type === 'string') onMessage(msg);
     });
 
-    ws.addEventListener('close', () => {
+    ws.addEventListener('close', (ev) => {
       if (socket !== ws) return;
       socket = null;
-      if (!stopped) scheduleRetry();
+      if (stopped) return;
+      if (ev?.code === WS_CLOSE_AUTH_EXPIRED) {
+        stop();
+        onAuthExpired?.({ code: ev.code, reason: ev.reason ?? '' });
+        return;
+      }
+      scheduleRetry();
+      if (!opened) onReconnectFailed?.();
     });
     // 'error' luôn đi kèm 'close' nên không cần xử lý riêng.
   }
@@ -81,9 +111,7 @@ export function connectWs({ url, onMessage, onConn, delaysS = RETRY_DELAYS_S }) 
   return {
     reconnectNow,
     close() {
-      stopped = true;
-      clearTimeout(timer);
-      window.removeEventListener('online', onOnline);
+      stop();
       socket?.close();
       socket = null;
     },

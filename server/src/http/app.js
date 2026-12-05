@@ -4,6 +4,7 @@ import express from 'express';
 import { ApiError, sendError } from './errors.js';
 import { attachSession, requireAuth, requireSameOrigin } from './middleware/auth.js';
 import { authRoutes } from './routes/auth.js';
+import { deviceRoutes } from './routes/device.js';
 import { healthRoutes } from './routes/health.js';
 import { historyRoutes } from './routes/history.js';
 import { ledRoutes } from './routes/led.js';
@@ -17,12 +18,14 @@ import { stateRoutes } from './routes/state.js';
  * @param {() => string} [deps.getMqttStatus]      'connected' | 'disconnected'
  * @param {object} [deps.state]                    createState() — cần cho /api/state
  * @param {object} [deps.history]                  provider lịch sử — cần cho /api/history
- * @param {(cmd: object) => Promise} [deps.publishLedCmd]  gửi led/cmd — cần cho /api/led/* (cùng với state)
+ * @param {(cmd: object) => Promise} [deps.publishLedCmd]     gửi led/cmd — cần cho /api/led/* (cùng với state)
+ * @param {(cmd: object) => Promise} [deps.publishConfigCmd]  gửi config/cmd — cần cho /api/device/* (cùng với state)
  * @param {object} [deps.authService]              createAuthService() — bật khi AUTH_ENABLED=true
  * @param {object} [deps.loginLimiter]             createLoginLimiter() — giới hạn lần đăng nhập sai
+ * @param {(tokenHash: string) => void} [deps.onLogout]  gọi sau khi thu hồi phiên (đóng các WS cùng phiên)
  */
 export function createApp({
-  config, log, getMqttStatus = () => 'disconnected', state, history, publishLedCmd, authService = null, loginLimiter = null,
+  config, log, getMqttStatus = () => 'disconnected', state, history, publishLedCmd, publishConfigCmd, authService = null, loginLimiter = null, onLogout = null,
 }) {
   const app = express();
   app.disable('x-powered-by');
@@ -43,7 +46,7 @@ export function createApp({
   // Công khai
   api.use(healthRoutes({ config, getMqttStatus }));
   api.use(sessionRoutes({ config }));
-  api.use(authRoutes({ config, authService, limiter: loginLimiter }));
+  api.use(authRoutes({ config, authService, limiter: loginLimiter, onLogout }));
 
   // Route do plugin đăng ký (ví dụ /api/telegram/*) đặt TRƯỚC requireAuth vì mỗi plugin tự bảo vệ độc lập
   // (telegramAdminGuard trả 403 đồng nhất và hỗ trợ Bearer token không cần cookie phiên).
@@ -56,6 +59,7 @@ export function createApp({
   if (state) api.use(stateRoutes({ config, state }));
   if (history) api.use(historyRoutes({ history }));
   if (state && publishLedCmd) api.use(ledRoutes({ config, state, publishLedCmd }));
+  if (state && publishConfigCmd) api.use(deviceRoutes({ config, state, publishConfigCmd }));
 
   api.use((req, res) => sendError(res, 404, 'NOT_FOUND', `Không có API ${req.method} ${req.originalUrl}`));
   app.use('/api', api);

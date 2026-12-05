@@ -4,6 +4,9 @@ import { WebSocketServer } from 'ws';
 import { publicTelegram } from '../config.js';
 
 const HEARTBEAT_MS = 30_000;
+const MAX_TIMEOUT_MS = 2_147_483_647; // giới hạn 32-bit của setTimeout (~24,8 ngày)
+export const WS_CLOSE_AUTH_EXPIRED = 4401;
+const WS_CLOSE_AUTH_REASON = 'phiên hết hạn';
 
 /** Chặn trang web lạ mở WebSocket tới máy chủ này (cross-site WebSocket hijacking). */
 export function sameOrigin(req) {
@@ -23,9 +26,66 @@ export function sameOrigin(req) {
  * @param {object} deps.bus
  * @param {object} deps.config
  * @param {object} deps.log
- * @param {(req) => boolean} [deps.authorize]  ID 8 thay bằng kiểm tra phiên đăng nhập
+ * @param {(req) => boolean} [deps.authorize]  ID 8 kiểm tra phiên và gắn req.auth ({ user, expiresAt, tokenHash })
+ * @param {() => number} [deps.now]            đồng hồ ms (tiêm được khi kiểm thử)
  */
-export function createWsServer({ server, state, bus, config, log, authorize = () => true }) {
+export function createWsServer({ server, state, bus, config, log, authorize = () => true, now = () => Date.now() }) {
+  /** @type {Map<string, Set<import('ws').WebSocket>>} tokenHash → các socket cùng phiên (nhiều tab) */
+  const socketsBySession = new Map();
+
+  function clearExpiryTimer(ws) {
+    if (ws.expiryTimer) {
+      clearTimeout(ws.expiryTimer);
+      ws.expiryTimer = null;
+    }
+  }
+
+  function detachSession(ws) {
+    clearExpiryTimer(ws);
+    const tokenHash = ws.auth?.tokenHash;
+    if (!tokenHash) return;
+    const group = socketsBySession.get(tokenHash);
+    if (!group) return;
+    group.delete(ws);
+    if (group.size === 0) socketsBySession.delete(tokenHash);
+  }
+
+  function expireSocket(ws) {
+    detachSession(ws);
+    if (ws.readyState === ws.OPEN || ws.readyState === ws.CONNECTING) {
+      ws.close(WS_CLOSE_AUTH_EXPIRED, WS_CLOSE_AUTH_REASON);
+    }
+  }
+
+  function scheduleExpiry(ws) {
+    clearExpiryTimer(ws);
+    const auth = ws.auth;
+    if (!auth || !Number.isFinite(auth.expiresAt)) return;
+    const remainMs = auth.expiresAt - now();
+    if (remainMs <= 0) {
+      expireSocket(ws);
+      return;
+    }
+    ws.expiryTimer = setTimeout(() => {
+      ws.expiryTimer = null;
+      if (auth.expiresAt <= now()) expireSocket(ws);
+      else scheduleExpiry(ws);
+    }, Math.min(remainMs, MAX_TIMEOUT_MS));
+    ws.expiryTimer.unref?.();
+  }
+
+  function attachSession(ws, auth) {
+    ws.auth = { user: auth.user, expiresAt: auth.expiresAt, tokenHash: auth.tokenHash };
+    let group = socketsBySession.get(auth.tokenHash);
+    if (!group) {
+      group = new Set();
+      socketsBySession.set(auth.tokenHash, group);
+    }
+    group.add(ws);
+    ws.on('close', () => detachSession(ws));
+    scheduleExpiry(ws);
+  }
+
   const wss = new WebSocketServer({
     server,
     path: '/ws',
@@ -44,10 +104,25 @@ export function createWsServer({ server, state, bus, config, log, authorize = ()
 
   function broadcast(type, data) {
     const msg = envelope(type, data);
-    for (const ws of wss.clients) if (ws.readyState === ws.OPEN) ws.send(msg);
+    const currentMs = now();
+    for (const ws of wss.clients) {
+      if (ws.readyState !== ws.OPEN) continue;
+      if (ws.auth && ws.auth.expiresAt <= currentMs) {
+        expireSocket(ws);
+        continue;
+      }
+      ws.send(msg);
+    }
   }
 
   wss.on('connection', (ws, req) => {
+    if (req.auth) {
+      if (req.auth.expiresAt <= now()) {
+        ws.close(WS_CLOSE_AUTH_EXPIRED, WS_CLOSE_AUTH_REASON);
+        return;
+      }
+      attachSession(ws, req.auth);
+    }
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
     ws.on('message', () => {}); // bỏ qua: client không gửi lệnh qua WebSocket
@@ -79,10 +154,26 @@ export function createWsServer({ server, state, bus, config, log, authorize = ()
 
   return {
     clientCount: () => wss.clients.size,
+    /** Đóng mọi WebSocket đang dùng phiên tokenHash (khi đăng xuất / thu hồi). */
+    closeSession(tokenHash) {
+      if (!tokenHash) return 0;
+      const group = socketsBySession.get(tokenHash);
+      if (!group) return 0;
+      const targets = [...group];
+      for (const ws of targets) expireSocket(ws);
+      return targets.length;
+    },
     close() {
       clearInterval(heartbeat);
       offs.forEach((off) => off());
-      for (const ws of wss.clients) ws.terminate();
+      for (const group of socketsBySession.values()) {
+        for (const ws of group) clearExpiryTimer(ws);
+      }
+      socketsBySession.clear();
+      for (const ws of wss.clients) {
+        clearExpiryTimer(ws);
+        ws.terminate();
+      }
       return new Promise((r) => wss.close(() => r()));
     },
   };

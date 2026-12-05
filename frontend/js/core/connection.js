@@ -3,7 +3,7 @@
 // | Điều kiện                                               | Trạng thái     |
 // | Lần mở WebSocket đầu tiên đang chạy                     | connecting     |
 // | WebSocket đã mở, chưa có bản tin nào                    | connecting     |
-// | Bản tin cuối ≤ staleAfterS (90 s)                       | online         |
+// | Bản tin cuối ≤ staleAfterS (mặc định 90 s)              | online         |
 // | Bản tin cuối > staleAfterS, WebSocket vẫn mở            | stale          |
 // | Máy chủ báo thiết bị mất (LWT hoặc quá offlineAfterS)   | deviceOffline  |
 // | WebSocket đứt (kể cả lần đầu không mở được)             | disconnected   |
@@ -17,6 +17,16 @@ export const STATUS = Object.freeze({
 });
 
 export const DEFAULT_STALE_AFTER_S = 90;
+
+/**
+ * Mốc "Dữ liệu cũ" hiệu lực (giây): giữ tối thiểu baseStaleAfterS (90s),
+ * và tối thiểu 3 × intervalS để khi chọn chu kỳ 60s (demo) không báo cũ oan nếu rớt 1 gói.
+ */
+export function effectiveStaleAfterS(intervalS, baseStaleAfterS = DEFAULT_STALE_AFTER_S) {
+  const base = Number.isFinite(baseStaleAfterS) && baseStaleAfterS > 0 ? baseStaleAfterS : DEFAULT_STALE_AFTER_S;
+  if (!Number.isFinite(intervalS) || intervalS <= 0) return base;
+  return Math.max(base, Math.round(intervalS) * 3);
+}
 
 /** Lý do "ngoại tuyến" mà máy chủ thật sự xác nhận. 'unknown' = máy chủ vừa khởi động, chưa biết gì. */
 const OFFLINE_REASONS = new Set(['lwt', 'timeout', 'status']);
