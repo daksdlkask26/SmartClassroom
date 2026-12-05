@@ -51,8 +51,8 @@ constexpr uint16_t kMqttBufferBytes = 512;    // mặc định 256 làm rơi b�
 
 constexpr char kLwtPayload[] = "{\"v\":1,\"online\":false}";
 
-WiFiClientSecure secureClient;
-PubSubClient mqtt(secureClient);
+WiFiClient lanClient;
+PubSubClient mqtt(lanClient);
 
 char telemetryTopic[64];
 char statusTopic[64];
@@ -166,9 +166,7 @@ bool connectMqtt() {
     const bool ok = mqtt.connect(clientId, secrets::mqttUsername, secrets::mqttPassword,
                                  statusTopic, 1, true, kLwtPayload);
     if (!ok) {
-        char tlsError[100] = "";
-        const int tlsCode = secureClient.lastError(tlsError, sizeof tlsError);
-        Serial.printf("[mqtt] lỗi %d (PubSubClient), TLS %d: %s\n", mqtt.state(), tlsCode, tlsError);
+        Serial.printf("[mqtt] loi %d\n", mqtt.state());
         return false;
     }
     Serial.println("[mqtt] đã kết nối");
@@ -307,9 +305,8 @@ void setup() {
         Serial.println("[lỗi] secrets.h chưa điền mqttHost, xem include/secrets.example.h");
     }
 
-    wifi_setup::begin(kDeviceId);
-    secureClient.setCACert(tls::rootCa);
-    secureClient.setHandshakeTimeout(5);
+        wifi_setup::begin(kDeviceId);
+
     mqtt.setServer(secrets::mqttHost, secrets::mqttPort);
     mqtt.setBufferSize(kMqttBufferBytes);
     mqtt.setKeepAlive(60);
