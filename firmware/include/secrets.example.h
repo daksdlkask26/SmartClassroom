@@ -1,10 +1,8 @@
 #pragma once
 
-// Sao chép thành secrets.h và điền thông tin của thiết bị khi ghép WiFi/MQTT.
+// Sao chép thành secrets.h và điền thông tin MQTT của thiết bị.
+// WiFi KHÔNG khai báo ở đây: cấu hình qua portal của thiết bị (ID 10, xem README).
 namespace secrets {
-
-constexpr char wifiSsid[] = "";
-constexpr char wifiPassword[] = "";
 
 // HiveMQ Cloud: hostname ở mục Overview, ví dụ your-broker-host, chỉ gồm tên máy chủ.
 constexpr char mqttHost[] = "";
