@@ -83,9 +83,9 @@ Mỗi thiết bị có file riêng để ba người sửa song song, ít xung �
 
 | File | Việc | Người phụ trách | Trạng thái |
 |---|---|---|---|
-| [`src/main.cpp`](src/main.cpp) | Khung chung: WiFi, NTP, MQTT TLS, `telemetry`, `status`, LWT | Chung (Thành giữ) | Xong, chưa thử trên mạch |
-| [`wifi_setup.*`](src/wifi_setup.cpp), [`boot_button.*`](src/boot_button.cpp) | Portal WiFi, nút BOOT xoá cấu hình (ID 10) | Thành | Có kiểm thử nút trên máy tính; portal cần thử trên mạch |
-| [`dht22_sensor.*`](src/dht22_sensor.cpp) | Đọc DHT22 (ID 1) | Thành | Xong, chưa thử trên mạch |
+| [`src/main.cpp`](src/main.cpp) | Khung chung: WiFi, NTP, MQTT TLS, `telemetry`, `status`, LWT | Chung (Thành giữ) | Đã thử trên mạch (5/12): MQTT TLS tới HiveMQ, `telemetry` lên web |
+| [`wifi_setup.*`](src/wifi_setup.cpp), [`boot_button.*`](src/boot_button.cpp) | Portal WiFi, nút BOOT xoá cấu hình (ID 10) | Thành | Đã thử trên mạch (5/12): giữ BOOT, mở portal, lưu mạng, tự nối. Chưa thử: sai mật khẩu, chặn `/update`, mất sóng |
+| [`dht22_sensor.*`](src/dht22_sensor.cpp) | Đọc DHT22 (ID 1) | Thành | Đã thử trên mạch (5/12): đọc được, số lên web |
 | [`mq135_sensor.*`](src/mq135_sensor.cpp) | ADC, làm nóng, hiệu chuẩn R₀ và lưu flash (ID 2) | Tuấn | Chạy trong `loop()` kể cả khi mạng chưa kết nối |
 | [`mq135_algorithm.*`](src/mq135_algorithm.cpp) | Toán ước lượng CO₂, kiểm thử trên máy tính (ID 2) | Tuấn | Xong |
 | [`led_strip.*`](src/led_strip.cpp) | Thanh LED WS2812, lưu `Preferences` (`sc_led`), lệnh `led/cmd` (ID 3) | Uy | Xong logic/compile, chưa thử trên mạch |
@@ -104,7 +104,7 @@ Quy ước để tránh xung đột:
 Thiết bị không ghi cứng WiFi trong code.
 
 1. Lần đầu (hoặc sau khi xoá), ESP32 phát WiFi `SmartClassroom-SC01`. Nối điện thoại hoặc máy tính vào đó, trang cấu hình tự mở (hoặc vào `http://192.168.4.1`), chọn mạng 2,4 GHz và nhập mật khẩu.
-2. Nối được thì mạng được lưu trong flash, thiết bị tự khởi động lại và từ đó tự nối. Mất sóng thì thử lại mỗi 20 giây.
+2. Nối được thì thiết bị tự khởi động lại và từ đó tự nối. Mất sóng thì thử lại mỗi 20 giây. Nối không được (ví dụ sai mật khẩu) thì portal vẫn mở để nhập lại. WiFiManager ghi mạng vào flash ngay khi nhận, nên nếu khởi động lại lúc đó thì portal không tự mở: giữ BOOT như bước 3.
 3. Đổi mạng: khi thiết bị **đang chạy**, giữ nút **BOOT** khoảng 5 giây rồi thả. Đừng giữ BOOT lúc cấp nguồn (board sẽ vào chế độ nạp code).
 
 Giới hạn: không dùng được WiFi cần đăng nhập qua trang web hoặc WPA2-Enterprise. Portal không đặt mật khẩu, nên chỉ mở khi cần cấu hình.
