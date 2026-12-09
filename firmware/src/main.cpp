@@ -430,12 +430,12 @@ void setup() {
     wifi_setup::begin(kDeviceId);
     if (kMqttUsesTls) {
         secureClient.setCACert(tls::rootCa);
-        secureClient.setHandshakeTimeout(5);
+        secureClient.setHandshakeTimeout(20);
     }
     mqtt.setServer(secrets::mqttHost, secrets::mqttPort);
     mqtt.setBufferSize(kMqttBufferBytes);
     mqtt.setKeepAlive(60);
-    mqtt.setSocketTimeout(5);
+    mqtt.setSocketTimeout(10);
     mqtt.setCallback(onMqttMessage);
 
     const unsigned long now = millis();
