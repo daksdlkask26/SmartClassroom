@@ -105,7 +105,7 @@ Thiết bị không ghi cứng WiFi trong code.
 
 1. Lần đầu (hoặc sau khi xoá), ESP32 phát WiFi `SmartClassroom-SC01`. Nối điện thoại hoặc máy tính vào đó, trang cấu hình tự mở (hoặc vào `http://192.168.4.1`), chọn mạng 2,4 GHz và nhập mật khẩu.
 2. Nối được thì mạng được lưu trong flash, thiết bị tự khởi động lại và từ đó tự nối. Mất sóng thì thử lại mỗi 20 giây.
-3. Đổi mạng: khi thiết bị **đang chạy**, giữ nút **BOOT** khoảng 5 giây rồi thả. Đừng giữ BOOT lúc cấp nguồn (board sẽ vào chế độ nạp code).
+3. Đổi mạng: khi thiết bị **đang chạy**, giữ nút **BOOT** khoảng 5 giây rồi thả — hoặc mở Serial Monitor (115200 baud, Newline) và gõ `wifi reset`. Đừng giữ BOOT lúc cấp nguồn (board sẽ vào chế độ nạp code). Lệnh này chỉ xóa WiFi đã lưu, không xóa mốc burn-in / R₀ của MQ-135.
 
 Giới hạn: không dùng được WiFi cần đăng nhập qua trang web hoặc WPA2-Enterprise. Portal không đặt mật khẩu, nên chỉ mở khi cần cấu hình.
 

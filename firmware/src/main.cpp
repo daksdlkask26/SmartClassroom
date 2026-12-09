@@ -87,6 +87,42 @@ unsigned long ntpStartedAt = 0;
 bool mqttWasConnected = false;
 bool wifiWasConnected = false;
 bool statusDirty = false;
+char serialLine[128]{};
+size_t serialLineLength = 0;
+
+void dispatchSerialCommand(const char* line) {
+    if (std::strcmp(line, "wifi reset") == 0) {
+        wifi_setup::reset();
+        return;
+    }
+    mq135_sensor::handleCommand(line);
+}
+
+void pollSerial() {
+    for (size_t i = 0; i < sizeof serialLine && Serial.available() > 0; ++i) {
+        const int byte = Serial.read();
+        if (byte < 0) break;
+        if (byte == '\r' || byte == '\n') {
+            if (serialLineLength > 0 && serialLineLength < sizeof serialLine) {
+                while (serialLineLength > 0
+                       && (serialLine[serialLineLength - 1] == ' ' || serialLine[serialLineLength - 1] == '\t')) {
+                    --serialLineLength;
+                }
+                serialLine[serialLineLength] = '\0';
+                const char* cmd = serialLine;
+                while (*cmd == ' ' || *cmd == '\t') ++cmd;
+                if (*cmd != '\0') {
+                    dispatchSerialCommand(cmd);
+                }
+            } else if (serialLineLength == sizeof serialLine) {
+                mq135_sensor::handleCommand("");
+            }
+            serialLineLength = 0;
+        } else if (serialLineLength < sizeof serialLine) {
+            serialLine[serialLineLength++] = static_cast<char>(byte);
+        }
+    }
+}
 
 bool isDue(unsigned long now, unsigned long target) {
     return static_cast<long>(now - target) >= 0;
@@ -420,6 +456,7 @@ void loop() {
                       static_cast<unsigned>(kDefaultTelemetryIntervalS));
     }
     mq135_sensor::update();
+    pollSerial();
     if (isDue(now, nextSensorReadAt)) {
         sampleSensors();
         nextSensorReadAt = now + kSensorIntervalMs;

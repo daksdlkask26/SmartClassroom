@@ -17,7 +17,7 @@ namespace {
 constexpr char kNamespace[] = "mq135";
 constexpr char kCalibrationKey[] = "cal-v1";
 constexpr char kCalibrateCommand[] = "mq135 calibrate ";
-constexpr char kUsage[] = "mq135 status | mq135 calibrate <ppm> <Vc_V> <RL_ohm> <R1_ohm> <R2_ohm> | mq135 reset";
+constexpr char kUsage[] = "mq135 status | mq135 calibrate <ppm> <Vc_V> <RL_ohm> <R1_ohm> <R2_ohm> | mq135 reset | wifi reset";
 constexpr mq135::Curve kCurve{116.6020682, 2.769034857}; // GeorgK, đường cong tham khảo CO₂
 constexpr sc::Co2Reading kWarming{false, 0, "warming"};
 constexpr sc::Co2Reading kError{false, 0, "error"};
@@ -65,9 +65,6 @@ struct Sensor {
     bool warmed = false;
     bool storageReady = false;
     sc::Co2Reading reading = kWarming;
-
-    char line[128]{};
-    std::size_t lineLength = 0;
 };
 
 Preferences preferences;
@@ -235,7 +232,7 @@ bool parseCalibration(const char* args, Calibration& c) {
     return *args == '\0' && validCalibrationInput(c);
 }
 
-void handleCommand(const char* line, uint32_t now) {
+void handleCommandAt(const char* line, uint32_t now) {
     if (std::strcmp(line, "mq135 status") == 0) {
         printStatus(now);
     } else if (std::strcmp(line, "mq135 reset") == 0) {
@@ -271,24 +268,6 @@ void handleCommand(const char* line, uint32_t now) {
     }
 }
 
-void pollSerial(uint32_t now) {
-    for (std::size_t i = 0; i < sizeof sensor.line && Serial.available() > 0; ++i) {
-        const int byte = Serial.read();
-        if (byte < 0) break;
-        if (byte == '\r' || byte == '\n') {
-            if (sensor.lineLength > 0 && sensor.lineLength < sizeof sensor.line) {
-                sensor.line[sensor.lineLength] = '\0';
-                handleCommand(sensor.line, now);
-            } else if (sensor.lineLength == sizeof sensor.line) {
-                Serial.println(kUsage);
-            }
-            sensor.lineLength = 0;
-        } else if (sensor.lineLength < sizeof sensor.line) {
-            sensor.line[sensor.lineLength++] = static_cast<char>(byte);
-        }
-    }
-}
-
 } // namespace
 
 void begin() {
@@ -319,7 +298,14 @@ void update() {
         sensor.lastSampleAt = now;
         sample(now);
     }
-    pollSerial(now);
+}
+
+void handleCommand(const char* line) {
+    if (line == nullptr) {
+        Serial.println(kUsage);
+        return;
+    }
+    handleCommandAt(line, millis());
 }
 
 bool isCalibrating() {
