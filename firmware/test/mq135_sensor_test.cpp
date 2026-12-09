@@ -6,7 +6,6 @@
 #include <cassert>
 #include <cstring>
 #include <iostream>
-#include <string>
 #include <vector>
 
 namespace {
@@ -18,7 +17,6 @@ constexpr int calibrationBatches = 31;
 
 uint32_t now = 0;
 uint32_t adcMv = 0;
-std::string serialInput;
 std::vector<unsigned char> flash;
 bool failWrite = false;
 bool rawAtGround = false;
@@ -36,9 +34,7 @@ void advance(uint32_t ms) {
 }
 
 void command(const char* line) {
-    serialInput += line;
-    serialInput += "\r\n";
-    advance(0);
+    mq135_sensor::handleCommand(line);
 }
 
 void boot(uint32_t mv) {
@@ -172,12 +168,8 @@ void rejectsUnusableAdcAndFailedRecalibration() {
 } // namespace
 
 TestSerial Serial;
-int TestSerial::available() const { return static_cast<int>(serialInput.size()); }
-int TestSerial::read() {
-    const char c = serialInput.front();
-    serialInput.erase(0, 1);
-    return c;
-}
+int TestSerial::available() const { return 0; }
+int TestSerial::read() { return -1; }
 void pinMode(uint8_t pin, int mode) { assert(pin == 34 && mode == INPUT); }
 void analogSetAttenuation(int attenuation) { assert(attenuation == ADC_11db); }
 void analogReadResolution(uint8_t bits) { assert(bits == 12); }
