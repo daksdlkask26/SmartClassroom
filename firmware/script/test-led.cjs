@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 'use strict';
 
-// Biên dịch và chạy các bộ kiểm thử C++ cho ID 3 (LED) và hồi quy MQ-135 trên máy tính bằng g++.
+// Biên dịch và chạy các bộ kiểm thử C++ cho LED, MQ-135 và DHT22 trên máy tính bằng g++.
 // Không cần cắm board ESP32. Dừng ngay khi có lỗi biên dịch hoặc lỗi kiểm thử.
 //
 // Cách dùng:
-//   node firmware/script/test-led.cjs          chạy test LED + hồi quy MQ-135
+//   node firmware/script/test-led.cjs          chạy test LED, MQ-135 và DHT22
 //   node firmware/script/test-led.cjs --led    chỉ chạy 2 bộ test LED
 //   node firmware/script/test-led.cjs --help   xem hướng dẫn
 
@@ -20,7 +20,7 @@ const EXT = process.platform === 'win32' ? '.exe' : '';
 
 function printHelp() {
   console.log('Cách dùng: node firmware/script/test-led.cjs [--led] [--help]');
-  console.log('  (mặc định)  biên dịch và chạy 2 bộ test LED + 2 bộ hồi quy MQ-135');
+  console.log('  (mặc định)  biên dịch và chạy 2 bộ test LED, 2 bộ MQ-135 và 1 bộ DHT22');
   console.log('  --led       chỉ chạy 2 bộ test LED (led_logic_test, led_strip_test)');
   console.log('Biến môi trường tùy chọn: ARDUINO_JSON_INCLUDE (trỏ tới thư mục chứa ArduinoJson.h)');
 }
@@ -88,6 +88,10 @@ function main() {
       {
         name: 'mq135-sensor-test',
         compile: [...commonFlags, '-Itest/stubs', '-Iinclude', 'src/mq135_algorithm.cpp', 'src/mq135_sensor.cpp', 'test/mq135_sensor_test.cpp'],
+      },
+      {
+        name: 'dht22-sensor-test',
+        compile: [...commonFlags, '-Itest/stubs', '-Iinclude', 'src/dht22_sensor.cpp', 'test/dht22_sensor_test.cpp'],
       },
     );
   }
