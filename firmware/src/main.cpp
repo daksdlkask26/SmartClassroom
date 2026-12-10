@@ -90,12 +90,16 @@ bool statusDirty = false;
 char serialLine[128]{};
 size_t serialLineLength = 0;
 
+bool timeIsSynced() {
+    return time(nullptr) >= kMinValidEpoch;
+}
+
 void dispatchSerialCommand(const char* line) {
     if (std::strcmp(line, "wifi reset") == 0) {
         wifi_setup::reset();
         return;
     }
-    mq135_sensor::handleCommand(line);
+    mq135_sensor::handleCommand(line, timeIsSynced() ? static_cast<int64_t>(time(nullptr)) : 0);
 }
 
 void pollSerial() {
@@ -115,7 +119,7 @@ void pollSerial() {
                     dispatchSerialCommand(cmd);
                 }
             } else if (serialLineLength == sizeof serialLine) {
-                mq135_sensor::handleCommand("");
+                dispatchSerialCommand("");
             }
             serialLineLength = 0;
         } else if (serialLineLength < sizeof serialLine) {
@@ -218,10 +222,6 @@ void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
     if (std::strcmp(topic, configCmdTopic) == 0) {
         handleConfigCommand(payload, length);
     }
-}
-
-bool timeIsSynced() {
-    return time(nullptr) >= kMinValidEpoch;
 }
 
 // Ghi chuỗi đã thoát ký tự JSON vào out. Cắt bớt nếu quá dài.
@@ -455,7 +455,7 @@ void loop() {
                       kFastIntervalMaxMs / 60000UL,
                       static_cast<unsigned>(kDefaultTelemetryIntervalS));
     }
-    mq135_sensor::update();
+    mq135_sensor::update(timeIsSynced() ? static_cast<int64_t>(time(nullptr)) : 0);
     pollSerial();
     if (isDue(now, nextSensorReadAt)) {
         sampleSensors();
