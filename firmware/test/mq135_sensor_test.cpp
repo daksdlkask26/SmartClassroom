@@ -205,8 +205,6 @@ void rejectsUnusableAdcAndFailedRecalibration() {
 
     command("mq135 calibrate 450+5.0 10000 10000 8200");
     expectReading("ok", 450);
-    command("mq135 calibrate 450 5.0 10000 10000 10000");
-    expectReading("ok", 450); // Cầu 1:2 vượt dải ưu tiên 2,45 V ở VCC tối đa.
     command("mq135 calibrate 500 5.0 10000 10000 8200");
     expectReading("warming");
     assert(mq135_sensor::isCalibrating());
@@ -233,6 +231,41 @@ void rejectsUnusableAdcAndFailedRecalibration() {
     boot(900);
     advance(restartWarmupMs);
     expectReading("warming");
+}
+
+void equalDividerCalibrationPersistsAndEnforcesAdcLimit() {
+    flash.clear();
+    // Calibrate near the ADC ceiling to keep adjacent samples in the ppm range.
+    boot(2449);
+    advance(burnInMs);
+    command("mq135 calibrate 450 5.0 10000 10000 10000");
+    assert(mq135_sensor::isCalibrating());
+    for (int i = 0; i < calibrationBatches; ++i) advance(sampleMs);
+    assert(!mq135_sensor::isCalibrating());
+    expectReading("ok", 450);
+
+    const auto savedCalibration = flash;
+    const char* const unsafeCommands[] = {
+        "mq135 calibrate 450 5.0 10000 10000 11000",
+        "mq135 calibrate 450 5.0 10000 10000 20000",
+    };
+    for (const char* line : unsafeCommands) {
+        command(line);
+        assert(!mq135_sensor::isCalibrating());
+        expectReading("ok", 450);
+        assert(flash == savedCalibration);
+    }
+
+    boot(2449);
+    advance(restartWarmupMs);
+    expectReading("ok", 450);
+
+    adcMv = 2450;
+    advance(sampleMs);
+    expectReading("error");
+    adcMv = 2451;
+    advance(sampleMs);
+    expectReading("error");
 }
 
 void losesOnlyUnsavedTimeWhenAoIsDisconnected() {
@@ -544,6 +577,7 @@ int main() {
     checkpointsEveryHalfHourAcrossReboots();
     needsContinuousBurnInAndSavesCalibrationAcrossBoots();
     rejectsUnusableAdcAndFailedRecalibration();
+    equalDividerCalibrationPersistsAndEnforcesAdcLimit();
     retriesInitialBurnInMarkerAfterWriteFailure();
     rejectsCalibratedOffsetAtAdcGround();
     shortDropAndLowAdcReadingDoNotRestartBurnIn();
