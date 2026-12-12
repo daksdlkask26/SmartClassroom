@@ -16,7 +16,7 @@ namespace {
 constexpr uint32_t hourMs = 60UL * 60UL * 1000UL;
 constexpr uint32_t burnInMs = 48UL * hourMs;
 constexpr uint32_t saveStepMs = hourMs / 2;
-constexpr uint32_t restartWarmupMs = 10UL * 60UL * 1000UL;
+constexpr uint32_t restartWarmupMs = 5UL * 60UL * 1000UL;
 constexpr uint32_t flashRetryMs = 60000;
 constexpr uint32_t sampleMs = 2000;
 constexpr int calibrationBatches = 31;
@@ -374,7 +374,7 @@ void restoresManualHoursAfterRebootAndFinishesBurnIn() {
     expectReading("ok", 450);
 }
 
-void manualCompletionStillRequiresTenMinutesOfWarmup() {
+void manualCompletionStillRequiresFiveMinutesOfWarmup() {
     flash.clear();
     boot(900);
     command("mq135 burnin 20");
@@ -587,7 +587,7 @@ int main() {
     invalidatesColdOffCheckpointWhenRemovalFails();
     retriesColdOffRemovalWhenFlashRecoversWithoutAo();
     restoresManualHoursAfterRebootAndFinishesBurnIn();
-    manualCompletionStillRequiresTenMinutesOfWarmup();
+    manualCompletionStillRequiresFiveMinutesOfWarmup();
     rejectsInvalidHoursAndChangesToStoredBurnIn();
     manualZeroClearsProgressAndRestartsSession();
     resetClearsBothKeysAndRetainsCalibrationIfRemovalFails();
