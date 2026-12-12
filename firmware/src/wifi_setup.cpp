@@ -54,10 +54,7 @@ void handleButton(unsigned long nowMs) {
             Serial.println("[wifi] đã giữ đủ 5 giây, thả nút để xoá cấu hình");
             break;
         case boot_button::Event::Confirmed:
-            Serial.println("[wifi] xoá mạng đã lưu, khởi động lại");
-            manager.resetSettings();
-            delay(200);
-            ESP.restart();
+            reset();
             break;
         case boot_button::Event::None:
             break;
@@ -112,7 +109,7 @@ void update(unsigned long nowMs) {
     }
     if (hasSavedNetwork && nowMs - lastAttemptAt >= kRetryMs) {
         lastAttemptAt = nowMs;
-        Serial.println("[wifi] chưa nối được, thử lại (giữ BOOT 5 giây để đổi mạng)");
+        Serial.println("[wifi] chưa nối được, thử lại (giữ BOOT 5 giây hoặc gõ \"wifi reset\" để đổi mạng)");
         WiFi.disconnect();
         WiFi.begin();
     }
@@ -120,6 +117,14 @@ void update(unsigned long nowMs) {
 
 bool portalActive() {
     return manager.getConfigPortalActive();
+}
+
+void reset() {
+    Serial.println("[wifi] xoá mạng đã lưu, khởi động lại");
+    Serial.flush();
+    manager.resetSettings();
+    delay(200);
+    ESP.restart();
 }
 
 } // namespace wifi_setup

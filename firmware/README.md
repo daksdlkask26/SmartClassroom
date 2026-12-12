@@ -2,6 +2,10 @@
 
 Thư mục này dành cho mã chạy trên ESP32 DevKitC, viết theo kiểu Arduino và nạp bằng Arduino IDE qua một script gom file (xem [Cách nạp](#cách-nạp)). Mô-đun MQ-135 đọc ADC, hiệu chuẩn R₀ và gửi CO₂ ước lượng theo ID 2 trong [thuyết minh](../Docs/thuyet_minh.tex).
 
+## Đọc nhiệt độ và độ ẩm từ DHT22 (ID 1)
+
+Firmware đọc xung DHT22 trực tiếp trên GPIO4 và đo độ rộng xung bằng đồng hồ micro giây của ESP32. Vùng khóa ngắt thoát ngay khi xung đầu tiên quá hạn và có giới hạn khoảng 5,5 ms để tránh kích hoạt watchdog ngắt (IWDT). Nếu đọc lỗi, firmware thử lại một lần sau 2,1 giây. [Mã đọc DHT22](src/dht22_sensor.cpp)
+
 ## Ước lượng CO₂ từ MQ-135 (ID 2)
 
 ### Đấu dây và kiểm tra ADC
@@ -14,11 +18,13 @@ Thư mục này dành cho mã chạy trên ESP32 DevKitC, viết theo kiểu Ard
 
 ### Làm nóng và hiệu chuẩn R₀
 
-1. **Lần đầu**, giữ nguồn liên tục ít nhất **48 giờ** kể từ khi firmware nhận tín hiệu AO. Nếu mã ADC thô sát 0 liên tục 10 giây hoặc ESP32 reset trước mốc hoàn tất, bộ đếm bắt đầu lại. Bộ đếm dựa trên tín hiệu AO và giả định heater bật cùng ESP32. Mốc hoàn tất được lưu vào flash. Sau khi khởi động lại, chờ **10 phút** làm nóng trước khi dùng R₀ đã lưu hoặc bắt đầu hiệu chuẩn. Nếu module đã bảo quản lâu, tiếp tục cấp nguồn theo thời gian khuyến nghị của nhà sản xuất trước khi hiệu chuẩn. [Thời gian làm nóng sau bảo quản](https://www.winsen-sensor.com/manual/mq135.html)
+1. **Lần đầu**, cấp nguồn để tích lũy đủ **48 giờ** burn-in kể từ khi firmware nhận tín hiệu AO. Firmware lưu tiến độ vào flash mỗi **30 phút** và lưu mốc hoàn tất. Khi ESP32 khởi động lại hoặc mất tín hiệu AO ít nhất **10 giây**, firmware tiếp tục từ mốc đã lưu. Ở lần đồng bộ NTP đầu tiên của mỗi lần khởi động, firmware ước tính thời gian tắt nguồn từ giờ lưu mốc và thời gian ESP32 đã chạy. Nếu ước tính **từ 2 giờ trở lên**, tiến độ chưa hoàn tất tự về 0. Nếu mốc lưu chưa có giờ NTP, firmware giữ tiến độ và bổ sung giờ sau khi đồng bộ. Cần **10 phút** làm nóng liên tục trong lần khởi động hiện tại trước khi dùng R₀ đã lưu hoặc hiệu chuẩn. [Thời gian làm nóng sau bảo quản](https://www.winsen-sensor.com/manual/mq135.html)
 2. Đặt module ở nơi thoáng với nồng độ ổn định. Đặt một máy đo **NDIR** gần module để lấy ppm tham chiếu tại cùng thời điểm. Giữ điều kiện nhiệt độ, độ ẩm và luồng gió gần với lúc thiết bị vận hành. `mq135 status` cho biết mV và số giây làm nóng còn lại. Có thể thực hiện qua USB khi chưa cấu hình WiFi hoặc MQTT.
 3. Nhập lệnh theo thứ tự `mq135 calibrate <ppm_tham_chiếu> <Vc_V> <RL_Ω> <R1_Ω> <R2_Ω>`. Ví dụ, với các giá trị **minh họa** 450 ppm, 5,02 V, 10 kΩ, 10 kΩ và 8,2 kΩ, nhập `mq135 calibrate 450 5.02 10000 10000 8200`. Dùng dấu chấm cho phần thập phân và thay cả năm số bằng số đo của mạch và môi trường thực tế.
 4. Giữ module ở cùng vị trí trong khoảng một phút. Khi đạt 31 lô và độ trải $R_S$ (`max − min`) không vượt quá 5% trung bình, firmware ghi R₀ cùng các thông số mạch vào flash và in `Da luu R0`. Nếu phép thử thất bại, có thể chạy lại lệnh sau khi tín hiệu ổn định. Bản hiệu chuẩn trước đó vẫn sử dụng được sau khi kết thúc lần thử.
-5. Khi thay module, dùng `mq135 reset` để xóa hồ sơ MQ-135 và bắt đầu lại burn-in. Khi thay cầu chia áp hoặc nguồn trên cùng một module, đo lại các giá trị và chạy lại `mq135 calibrate`.
+5. Khi thay module, dùng `mq135 reset` để xóa hiệu chuẩn, mốc hoàn tất và tiến độ burn-in. Khi thay cầu chia áp hoặc nguồn trên cùng một module, đo lại các giá trị và chạy lại `mq135 calibrate`.
+
+Trong lúc burn-in còn dở, dùng `mq135 burnin <gio>` để lưu số giờ module đã làm nóng (0–48, dùng dấu chấm cho số lẻ). Ví dụ, `mq135 burnin 20` lưu mốc 20 giờ, `mq135 burnin 0` xóa tiến độ và `mq135 burnin 48` lưu mốc hoàn tất ngay. Hiệu chuẩn vẫn cần đủ 10 phút làm nóng trong lần khởi động hiện tại.
 
 [`mq135_algorithm.cpp`](src/mq135_algorithm.cpp) lấy trung bình 16 mẫu cho mỗi lô, khôi phục $V_{out}=\overline{V_{ADC}}(R_1+R_2)/R_2$ và tính $R_S=R_{L,eff}(V_C-V_{out})/V_{out}$ với $R_{L,eff}=R_L \parallel (R_1+R_2)$. Tại mốc tham chiếu, $R_0=\overline{R_S}(C_0/a)^{1/b}$. Khi chạy, firmware dùng $C=a(R_S/R_0)^{-b}$, lấy trung bình trượt ba lô rồi làm tròn. Bộ hệ số CO₂ lấy từ đường cong tham khảo GeorgK. MQ-135 phản ứng với nhiều loại khí nên kết quả biểu thị xu hướng chất lượng không khí. [Hệ số GeorgK](https://github.com/GeorgK/MQ135/blob/master/MQ135.h) · [Đặc tuyến MQ-135 của Winsen](https://www.winsen-sensor.com/manual/mq135.html)
 
@@ -104,8 +110,8 @@ Quy ước để tránh xung đột:
 Thiết bị không ghi cứng WiFi trong code.
 
 1. Lần đầu (hoặc sau khi xoá), ESP32 phát WiFi `SmartClassroom-SC01`. Nối điện thoại hoặc máy tính vào đó, trang cấu hình tự mở (hoặc vào `http://192.168.4.1`), chọn mạng 2,4 GHz và nhập mật khẩu.
-2. Nối được thì thiết bị tự khởi động lại và từ đó tự nối. Mất sóng thì thử lại mỗi 20 giây. Nối không được (ví dụ sai mật khẩu) thì portal vẫn mở để nhập lại. WiFiManager ghi mạng vào flash ngay khi nhận, nên nếu khởi động lại lúc đó thì portal không tự mở: giữ BOOT như bước 3.
-3. Đổi mạng: khi thiết bị **đang chạy**, giữ nút **BOOT** khoảng 5 giây rồi thả. Đừng giữ BOOT lúc cấp nguồn (board sẽ vào chế độ nạp code).
+2. Nối được thì mạng được lưu trong flash, thiết bị tự khởi động lại và từ đó tự nối. Mất sóng thì thử lại mỗi 20 giây.
+3. Đổi mạng: khi thiết bị **đang chạy**, giữ nút **BOOT** khoảng 5 giây rồi thả — hoặc mở Serial Monitor (115200 baud, Newline) và gõ `wifi reset`. Đừng giữ BOOT lúc cấp nguồn (board sẽ vào chế độ nạp code). Lệnh này chỉ xóa WiFi đã lưu, không xóa mốc burn-in / R₀ của MQ-135.
 
 Giới hạn: không dùng được WiFi cần đăng nhập qua trang web hoặc WPA2-Enterprise. Portal không đặt mật khẩu, nên chỉ mở khi cần cấu hình.
 
@@ -126,7 +132,7 @@ Arduino IDE chỉ mở được thư mục phẳng có file `.ino`, còn repo t�
 **Cài một lần:**
 
 1. Arduino IDE 2, thêm board **esp32 by Espressif Systems** phiên bản **3.3.12** (bản đã biên dịch thử), chọn **ESP32 Dev Module**. Ở **Tools → Partition Scheme** chọn **Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)**: thêm WiFiManager thì phân vùng mặc định gần đầy.
-2. Cài thư viện bằng Library Manager: **DHT sensor library** (1.4.7), **Adafruit Unified Sensor** (1.1.15), **PubSubClient** (2.8), **Adafruit NeoPixel** (1.15.6), **ArduinoJson** (7.4.3), **WiFiManager** của tzapu (2.0.17). Cùng phiên bản với bản đã biên dịch thử.
+2. Cài thư viện bằng Library Manager: **PubSubClient** (2.8), **Adafruit NeoPixel** (1.15.6), **ArduinoJson** (7.4.3), **WiFiManager** của tzapu (2.0.17). Cùng phiên bản với bản đã biên dịch thử.
 3. Sao chép `include/secrets.example.h` thành `include/secrets.h`, điền HiveMQ (WiFi cấu hình qua [portal](#wifi-id-10)). **Không gửi hay nén thư mục có `secrets.h` cho người khác.**
 4. Windows: nếu máy không nhận board, cài driver CP210x của Silicon Labs. Linux: cần thuộc nhóm `dialout`.
 
@@ -166,7 +172,7 @@ firmware/
 │   ├── sync-sketch.cjs     gom file thành smartclassroom/
 │   ├── sync.bat            Windows
 │   ├── sync.sh             Linux, macOS
-│   └── test-led.cjs        biên dịch và chạy test C++ LED + hồi quy MQ-135
+│   └── test-led.cjs        biên dịch và chạy test C++ LED, MQ-135 và DHT22
 ├── smartclassroom/         do script sinh ra, Git bỏ qua
 ├── src/
 │   ├── dht22_sensor.cpp

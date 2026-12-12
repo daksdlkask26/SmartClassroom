@@ -17,4 +17,7 @@ void update(unsigned long nowMs);
 // true khi đang chờ người dùng cấu hình.
 bool portalActive();
 
+// Xoá mạng đã lưu (không ảnh hưởng dữ liệu MQ-135 / LED trong flash) rồi khởi động lại.
+void reset();
+
 } // namespace wifi_setup
