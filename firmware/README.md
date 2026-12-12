@@ -89,9 +89,9 @@ Mỗi thiết bị có file riêng để ba người sửa song song, ít xung �
 
 | File | Việc | Người phụ trách | Trạng thái |
 |---|---|---|---|
-| [`src/main.cpp`](src/main.cpp) | Khung chung: WiFi, NTP, MQTT TLS, `telemetry`, `status`, LWT | Chung (Thành giữ) | Xong, chưa thử trên mạch |
-| [`wifi_setup.*`](src/wifi_setup.cpp), [`boot_button.*`](src/boot_button.cpp) | Portal WiFi, nút BOOT xoá cấu hình (ID 10) | Thành | Có kiểm thử nút trên máy tính; portal cần thử trên mạch |
-| [`dht22_sensor.*`](src/dht22_sensor.cpp) | Đọc DHT22 (ID 1) | Thành | Xong, chưa thử trên mạch |
+| [`src/main.cpp`](src/main.cpp) | Khung chung: WiFi, NTP, MQTT TLS, `telemetry`, `status`, LWT | Chung (Thành giữ) | Đã thử trên mạch (5/12): MQTT TLS tới HiveMQ, `telemetry` lên web |
+| [`wifi_setup.*`](src/wifi_setup.cpp), [`boot_button.*`](src/boot_button.cpp) | Portal WiFi, nút BOOT xoá cấu hình (ID 10) | Thành | Đã thử trên mạch (5/12): giữ BOOT, mở portal, lưu mạng, tự nối. Chưa thử: sai mật khẩu, chặn `/update`, mất sóng |
+| [`dht22_sensor.*`](src/dht22_sensor.cpp) | Đọc DHT22 (ID 1) | Thành | Đã thử trên mạch (5/12): đọc được, số lên web |
 | [`mq135_sensor.*`](src/mq135_sensor.cpp) | ADC, làm nóng, hiệu chuẩn R₀ và lưu flash (ID 2) | Tuấn | Chạy trong `loop()` kể cả khi mạng chưa kết nối |
 | [`mq135_algorithm.*`](src/mq135_algorithm.cpp) | Toán ước lượng CO₂, kiểm thử trên máy tính (ID 2) | Tuấn | Xong |
 | [`led_strip.*`](src/led_strip.cpp) | Thanh LED WS2812, lưu `Preferences` (`sc_led`), lệnh `led/cmd` (ID 3) | Uy | Xong logic/compile, chưa thử trên mạch |
