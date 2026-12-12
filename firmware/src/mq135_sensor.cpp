@@ -27,12 +27,13 @@ constexpr sc::Co2Reading kError{false, 0, "error"};
 constexpr double kMinAdcVolts = 0.150;
 constexpr double kMaxAdcVolts = 2.450;
 constexpr double kMaxSupplyVolts = 5.1;
+constexpr double kMaxDividerOutputVolts = 2.60;
 constexpr uint16_t kGroundRawFloor = 8; // bỏ nhiễu gần mã 0 ở độ phân giải 12 bit
 constexpr uint32_t kBurnInMs = 48UL * 60UL * 60UL * 1000UL;
 constexpr uint32_t kBurnInSaveStepMs = 30UL * 60UL * 1000UL;
 constexpr int64_t kMinValidEpoch = 1700000000LL;
 constexpr int64_t kBurnInMaxOffS = 2LL * 60LL * 60LL;
-constexpr uint32_t kWarmupMs = 10UL * 60UL * 1000UL;
+constexpr uint32_t kWarmupMs = 5UL * 60UL * 1000UL;
 constexpr uint32_t kSignalLossMs = 10000;
 constexpr uint32_t kFlashRetryMs = 60000;
 constexpr uint32_t kSampleIntervalMs = 2000;
@@ -100,7 +101,7 @@ bool validCalibrationInput(const Calibration& c) {
         && c.supplyVolts >= 4.9 && c.supplyVolts <= kMaxSupplyVolts
         && positiveFinite(c.loadOhms) && positiveFinite(c.dividerTopOhms)
         && positiveFinite(c.dividerBottomOhms) && std::isfinite(divider)
-        && kMaxSupplyVolts * (c.dividerBottomOhms / divider) < kMaxAdcVolts;
+        && kMaxSupplyVolts * (c.dividerBottomOhms / divider) <= kMaxDividerOutputVolts;
 }
 
 mq135::Circuit circuitFor(const Calibration& c) {
