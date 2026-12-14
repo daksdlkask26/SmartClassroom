@@ -14,6 +14,12 @@ import { hashPassword, verifyPassword } from './password.js';
 
 const TOKEN_BYTES = 32;
 const INVALID_LOGIN_MSG = 'Thông tin đăng nhập chưa đúng.';
+export const ROLES = Object.freeze(['user', 'admin']);
+
+/** File SQLite tài khoản theo chế độ chạy (server.js và scripts/create-admin.js dùng chung). */
+export function authDbFile({ dataDir, mode }) {
+  return path.join(dataDir, mode === 'live' ? 'auth-live.sqlite' : 'auth-sim.sqlite');
+}
 
 export class AuthError extends Error {
   constructor(code, status, message, detail = null) {
@@ -85,6 +91,7 @@ export function createAuthService({ file, ttlS = 7200, now = () => Date.now() })
   const updatePasswordStmt = db.prepare(
     'UPDATE users SET password_hash = ? WHERE id = ?',
   );
+  const updateRoleStmt = db.prepare('UPDATE users SET role = ? WHERE id = ?');
   const insertSessionStmt = db.prepare(
     'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)',
   );
@@ -107,39 +114,76 @@ export function createAuthService({ file, ttlS = 7200, now = () => Date.now() })
 
   let closed = false;
 
-  return {
-    /** Đăng ký tài khoản thường (role luôn là 'user'). */
-    async register(username, password) {
-      const u = validateUsername(username);
-      if (!u.ok) {
-        throw new AuthError('VALIDATION_ERROR', 422, 'Tên đăng nhập không hợp lệ.', { field: 'username', reason: u.code });
-      }
-      if (typeof password !== 'string') {
-        throw new AuthError('VALIDATION_ERROR', 422, 'Mật khẩu không hợp lệ.', { field: 'password', reason: 'PASSWORD_REQUIRED' });
-      }
-      const p = validateRegisterPassword(password, u.normalized);
-      if (!p.ok) {
-        throw new AuthError('VALIDATION_ERROR', 422, 'Mật khẩu chưa đạt quy tắc.', { field: 'password', reason: p.code });
-      }
+  function assertRole(role) {
+    if (!ROLES.includes(role)) {
+      throw new AuthError('VALIDATION_ERROR', 422, 'Vai trò không hợp lệ.', { field: 'role', reason: 'ROLE_INVALID' });
+    }
+  }
 
-      if (findUserByUsernameStmt.get(u.normalized)) {
+  /** Tạo tài khoản với vai trò cho trước, cùng quy tắc kiểm tra như đăng ký trên web. */
+  async function createUser(username, password, role) {
+    assertRole(role);
+    const u = validateUsername(username);
+    if (!u.ok) {
+      throw new AuthError('VALIDATION_ERROR', 422, 'Tên đăng nhập không hợp lệ.', { field: 'username', reason: u.code });
+    }
+    if (typeof password !== 'string') {
+      throw new AuthError('VALIDATION_ERROR', 422, 'Mật khẩu không hợp lệ.', { field: 'password', reason: 'PASSWORD_REQUIRED' });
+    }
+    const p = validateRegisterPassword(password, u.normalized);
+    if (!p.ok) {
+      throw new AuthError('VALIDATION_ERROR', 422, 'Mật khẩu chưa đạt quy tắc.', { field: 'password', reason: p.code });
+    }
+
+    if (findUserByUsernameStmt.get(u.normalized)) {
+      throw new AuthError('USERNAME_TAKEN', 409, 'Tên đăng nhập này đã có người dùng. Thử tên khác.');
+    }
+
+    const passwordHash = await hashPassword(password);
+    try {
+      const info = insertUserStmt.run(u.normalized, passwordHash, role, now());
+      return {
+        id: Number(info.lastInsertRowid),
+        username: u.normalized,
+        role,
+      };
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
         throw new AuthError('USERNAME_TAKEN', 409, 'Tên đăng nhập này đã có người dùng. Thử tên khác.');
       }
+      throw err;
+    }
+  }
 
-      const passwordHash = await hashPassword(password);
-      try {
-        const info = insertUserStmt.run(u.normalized, passwordHash, 'user', now());
-        return {
-          id: Number(info.lastInsertRowid),
-          username: u.normalized,
-          role: 'user',
-        };
-      } catch (err) {
-        if (isUniqueConstraintError(err)) {
-          throw new AuthError('USERNAME_TAKEN', 409, 'Tên đăng nhập này đã có người dùng. Thử tên khác.');
-        }
-        throw err;
-      }
+  return {
+    /** Đăng ký tài khoản thường qua web (role luôn là 'user', client không tự cấp quyền được). */
+    register(username, password) {
+      return createUser(username, password, 'user');
+    },
+
+    /** Tạo tài khoản quản trị. Chỉ gọi từ CLI chạy trên máy chủ (scripts/create-admin.js), không có route HTTP. */
+    createAdmin(username, password) {
+      return createUser(username, password, 'admin');
+    },
+
+    /** Tra tài khoản theo tên (không trả password_hash); null nếu không có. */
+    findUser(username) {
+      const norm = normalizeUsername(username);
+      const row = norm ? findUserByUsernameStmt.get(norm) : null;
+      return row ? { id: Number(row.id), username: row.username, role: row.role } : null;
+    },
+
+    /**
+     * Đổi vai trò của tài khoản đã có (chỉ dùng từ CLI). Phiên đang mở nhận vai trò mới ngay ở lần tra phiên kế tiếp
+     * vì getSession() đọc role từ bảng users. Trả user sau khi đổi, hoặc null nếu không có tài khoản.
+     */
+    setRole(username, role) {
+      assertRole(role);
+      const norm = normalizeUsername(username);
+      const row = norm ? findUserByUsernameStmt.get(norm) : null;
+      if (!row) return null;
+      updateRoleStmt.run(role, row.id);
+      return { id: Number(row.id), username: row.username, role };
     },
 
     /** Kiểm tra đăng nhập và cấp phiên mới (token ngẫu nhiên 32 byte, DB chỉ lưu sha256). */

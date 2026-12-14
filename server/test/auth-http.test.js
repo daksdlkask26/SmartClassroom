@@ -310,6 +310,69 @@ test('AUTH_ENABLED=true: pluginRoutes đứng trước requireAuth — /api/tele
   assert.deepEqual(withToken.json, { ok: true });
 });
 
+test('AUTH_ENABLED=true, không đặt TELEGRAM_ADMIN_TOKEN: chỉ phiên admin thật vào được /api/telegram/*; cấp/hạ quyền có hiệu lực ngay', async (t) => {
+  const config = loadConfig({
+    env: {
+      PORT: '0',
+      MODE: 'sim',
+      AUTH_ENABLED: 'true',
+      TELEGRAM_BOT_TOKEN: '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0',
+      TELEGRAM_BOT_USERNAME: 'SmartClassroomTestBot',
+      DATA_DIR: path.join(root, 'tg-admin-role-data'),
+    },
+    contract,
+  });
+  const authService = createAuthService({ file: path.join(root, 'tg-admin-role.sqlite'), ttlS: 3600 });
+  t.after(() => authService.close());
+  const bus = createBus(quiet);
+  const state = createState({ bus });
+  const app = createApp({ config, log: quiet, state, authService });
+  const tgRouter = Router();
+  tgRouter.use(telegramAdminGuard({ config, log: quiet }));
+  tgRouter.get('/subscribers', (_req, res) => res.json({ ok: true }));
+  app.mountPlugin('telegram', tgRouter);
+
+  const server = http.createServer(app);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const port = server.address().port;
+  const origin = `http://127.0.0.1:${port}`;
+
+  const login = async (username, password) => {
+    const res = await reqJson(port, 'POST', '/api/auth/login', { body: { username, password }, origin });
+    assert.equal(res.status, 200);
+    return { cookie: cookiePairFrom(res), user: res.json.user };
+  };
+  const tg = (cookie) => reqJson(port, 'GET', '/api/telegram/subscribers', { cookie });
+
+  await authService.register('gv_user', 'MatKhauUser2026');
+  await authService.createAdmin('gv_admin', 'MatKhauAdmin2026');
+
+  // Không đăng nhập (kể cả gọi từ chính máy chủ) và user thường đều 403
+  assert.equal((await tg(null)).status, 403);
+  const userSession = await login('gv_user', 'MatKhauUser2026');
+  assert.equal(userSession.user.role, 'user');
+  const asUser = await tg(userSession.cookie);
+  assert.equal(asUser.status, 403);
+  assert.equal(asUser.json.error.code, 'FORBIDDEN');
+
+  // Admin tạo bằng CLI: /api/session báo role admin và vào được API quản lý
+  const adminSession = await login('GV_ADMIN', 'MatKhauAdmin2026');
+  assert.equal(adminSession.user.role, 'admin');
+  const ss = await reqJson(port, 'GET', '/api/session', { cookie: adminSession.cookie });
+  assert.equal(ss.json.user.role, 'admin');
+  const asAdmin = await tg(adminSession.cookie);
+  assert.equal(asAdmin.status, 200);
+  assert.deepEqual(asAdmin.json, { ok: true });
+
+  // Cấp quyền cho user đang đăng nhập: yêu cầu kế tiếp cùng cookie được vào, không cần đăng nhập lại
+  authService.setRole('gv_user', 'admin');
+  assert.equal((await tg(userSession.cookie)).status, 200);
+  // Hạ quyền: bị chặn lại ngay
+  authService.setRole('gv_user', 'user');
+  assert.equal((await tg(userSession.cookie)).status, 403);
+});
+
 /** Mở WebSocket, thu thập tin nhắn nhận được và trả promise đợi đóng (code, reason). */
 function openTrackedWs(port, { cookie, origin }) {
   return new Promise((resolve, reject) => {

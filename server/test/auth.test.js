@@ -258,6 +258,34 @@ test('changePassword: kiểm mật khẩu hiện tại, quy tắc, khác mật k
 });
 
 // ---------- limiter.js ----------
+test('createAdmin/findUser/setRole: cùng quy tắc với đăng ký, role hợp lệ, phiên đang mở thấy role mới', async (t) => {
+  const tmp = makeTempDb(t);
+  const svc = tmp.track(createAuthService({ file: tmp.file, ttlS: 3600 }));
+
+  const admin = await svc.createAdmin('  QuanTri_01 ', 'QuanTri2026!');
+  assert.deepEqual(admin, { id: 1, username: 'quantri_01', role: 'admin' });
+  assert.deepEqual(svc.findUser('QUANTRI_01'), { id: 1, username: 'quantri_01', role: 'admin' });
+  assert.equal(svc.findUser('chua_co'), null);
+  assert.equal(svc.findUser(''), null);
+
+  // Dùng chung kiểm tra với register: mật khẩu yếu 422, trùng tên 409
+  await assert.rejects(svc.createAdmin('quantri_02', 'ngan'), (e) => e instanceof AuthError && e.status === 422);
+  await assert.rejects(svc.createAdmin('quantri_01', 'KhacHan2026!'), (e) => e instanceof AuthError && e.status === 409);
+
+  // Đổi vai trò: phiên đang mở thấy ngay vai trò mới vì getSession đọc role từ bảng users
+  await svc.register('gv_01', 'MatKhau2026');
+  const { token } = await svc.login('gv_01', 'MatKhau2026');
+  assert.equal(svc.getSession(token).user.role, 'user');
+  assert.deepEqual(svc.setRole('GV_01', 'admin'), { id: 2, username: 'gv_01', role: 'admin' });
+  assert.equal(svc.getSession(token).user.role, 'admin');
+  svc.setRole('gv_01', 'user');
+  assert.equal(svc.getSession(token).user.role, 'user');
+
+  assert.equal(svc.setRole('chua_co', 'admin'), null);
+  assert.throws(() => svc.setRole('gv_01', 'root'), (e) => e instanceof AuthError && e.detail?.reason === 'ROLE_INVALID');
+  assert.equal(svc.findUser('gv_01').role, 'user');
+});
+
 test('limiter: chặn sau N lần sai, hồi phục sau cửa sổ thời gian và hỗ trợ reset', () => {
   let clock = 1_000_000;
   const lim = createLoginLimiter({ maxAttempts: 3, windowMs: 60_000, maxKeys: 2, now: () => clock });
