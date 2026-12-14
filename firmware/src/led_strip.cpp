@@ -8,6 +8,17 @@
 
 #include "pins.h"
 
+// Trên ESP32, đèn được vẽ trong một task FreeRTOS riêng (xem startRenderTask()).
+// Bản dựng kiểm thử trên máy tính không có FreeRTOS nên giữ cách vẽ tuần tự qua tick().
+#if defined(ESP_PLATFORM)
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+#define LED_STRIP_USE_TASK 1
+#else
+#define LED_STRIP_USE_TASK 0
+#endif
+
 namespace led_strip {
 namespace {
 
@@ -41,6 +52,45 @@ bool storageReady = false;
 bool storedPaletteLoaded = false;
 bool lastFlashSaveOk = true;
 bool paletteNeedsSave = false;
+
+#if LED_STRIP_USE_TASK
+// loop() có thể bị chặn rất lâu khi mất Internet: mqtt.connect() chờ DNS, TCP và bắt tay TLS (tới 20 s)
+// rồi thử lại. Nếu vẽ đèn trong loop() thì bóng 1 và 2 đứng yên suốt thời gian đó (đo được 3-4 phút
+// trên mạch ngày 14/12). Task riêng có mức ưu tiên cao hơn loopTask (mức 1) nên luôn chen vào để vẽ.
+constexpr uint32_t kRenderPeriodMs = 20;
+constexpr uint32_t kRenderTaskStackBytes = 3072;
+constexpr UBaseType_t kRenderTaskPriority = 2;
+#ifdef ARDUINO_RUNNING_CORE
+constexpr BaseType_t kRenderTaskCore = ARDUINO_RUNNING_CORE;
+#else
+constexpr BaseType_t kRenderTaskCore = 1;
+#endif
+SemaphoreHandle_t stateMutex = nullptr;
+TaskHandle_t renderTask = nullptr;
+#endif
+
+// Khóa trạng thái đèn dùng chung giữa loop() (lệnh MQTT, số đo, kết nối) và task vẽ đèn.
+// Mutex không đệ quy: hàm công khai đã giữ khóa không được gọi hàm công khai khác.
+// Trên máy tính không có task nên khóa không làm gì.
+class StateLock {
+public:
+    StateLock() {
+#if LED_STRIP_USE_TASK
+        if (stateMutex != nullptr) {
+            xSemaphoreTake(stateMutex, portMAX_DELAY);
+        }
+#endif
+    }
+    ~StateLock() {
+#if LED_STRIP_USE_TASK
+        if (stateMutex != nullptr) {
+            xSemaphoreGive(stateMutex);
+        }
+#endif
+    }
+    StateLock(const StateLock&) = delete;
+    StateLock& operator=(const StateLock&) = delete;
+};
 
 uint16_t computeChecksum(const StoredPalette& rec) {
     uint32_t hash = 2166136261U; // FNV-1a 32-bit rút gọn 16-bit
@@ -141,49 +191,100 @@ void persistPalette(bool retry) {
     }
 }
 
+#if LED_STRIP_USE_TASK
+void renderTaskMain(void*) {
+    TickType_t lastWake = xTaskGetTickCount();
+    const TickType_t period = pdMS_TO_TICKS(kRenderPeriodMs) > 0 ? pdMS_TO_TICKS(kRenderPeriodMs) : 1;
+    for (;;) {
+        {
+            StateLock lock;
+            renderNow(false); // chỉ gọi strip.show() khi khung hình đổi
+        }
+        vTaskDelayUntil(&lastWake, period);
+    }
+}
+
+void startRenderTask() {
+    if (renderTask != nullptr || stateMutex == nullptr) {
+        if (stateMutex == nullptr) {
+            Serial.println("[led] không tạo được mutex, vẽ đèn trong loop()");
+        }
+        return;
+    }
+    const BaseType_t ok = xTaskCreatePinnedToCore(renderTaskMain, "led", kRenderTaskStackBytes, nullptr,
+                                                  kRenderTaskPriority, &renderTask, kRenderTaskCore);
+    if (ok != pdPASS) {
+        renderTask = nullptr;
+        Serial.println("[led] không tạo được task vẽ đèn, vẽ đèn trong loop()");
+        return;
+    }
+    Serial.println("[led] task vẽ đèn đã chạy, nhịp nháy không phụ thuộc loop()");
+}
+#endif
+
 } // namespace
 
 void begin() {
-    state.reset();
-    hasShown = false;
-    storedPaletteLoaded = false;
-    lastFlashSaveOk = true;
-    paletteNeedsSave = false;
-
-    storageReady = prefs.begin(kPrefsNamespace);
-    if (!storageReady) {
-        Serial.println("[led] không mở được Preferences (sc_led), dùng bảng mặc định");
-    } else {
-        led_logic::Palette loaded{};
-        if (loadStoredPalette(loaded)) {
-            state.setPalette(loaded);
-            storedPaletteLoaded = true;
-            Serial.println("[led] đã nạp bảng màu từ flash");
-        } else {
-            Serial.println("[led] dùng bảng màu mặc định");
-        }
+#if LED_STRIP_USE_TASK
+    if (stateMutex == nullptr) {
+        stateMutex = xSemaphoreCreateMutex();
     }
+#endif
+    {
+        StateLock lock;
+        state.reset();
+        hasShown = false;
+        storedPaletteLoaded = false;
+        lastFlashSaveOk = true;
+        paletteNeedsSave = false;
 
-    strip.begin();
-    strip.setBrightness(kLedBrightness);
-    renderNow(true);
+        storageReady = prefs.begin(kPrefsNamespace);
+        if (!storageReady) {
+            Serial.println("[led] không mở được Preferences (sc_led), dùng bảng mặc định");
+        } else {
+            led_logic::Palette loaded{};
+            if (loadStoredPalette(loaded)) {
+                state.setPalette(loaded);
+                storedPaletteLoaded = true;
+                Serial.println("[led] đã nạp bảng màu từ flash");
+            } else {
+                Serial.println("[led] dùng bảng màu mặc định");
+            }
+        }
+
+        strip.begin();
+        strip.setBrightness(kLedBrightness);
+        renderNow(true);
+    }
+#if LED_STRIP_USE_TASK
+    startRenderTask();
+#endif
 }
 
 void update(const sc::Readings& readings) {
+    StateLock lock;
     state.updateReadings(readings);
     renderNow(false);
 }
 
 void tick() {
+#if LED_STRIP_USE_TASK
+    if (renderTask != nullptr) {
+        return; // task riêng đã vẽ mỗi 20 ms
+    }
+#endif
+    StateLock lock;
     renderNow(false);
 }
 
 void setNetworkConnected(bool connected) {
+    StateLock lock;
     state.setNetworkConnected(connected);
     renderNow(false);
 }
 
 void handleCommand(const std::uint8_t* payload, unsigned int length) {
+    StateLock lock;
     const led_logic::CommandResult res = state.applyCommand(
         reinterpret_cast<const char*>(payload), static_cast<std::size_t>(length));
 
@@ -216,22 +317,27 @@ void handleCommand(const std::uint8_t* payload, unsigned int length) {
 }
 
 const char* mode() {
+    StateLock lock;
     return state.modeName();
 }
 
 led_logic::Levels levels() {
+    StateLock lock;
     return state.levels;
 }
 
 led_logic::Palette palette() {
+    StateLock lock;
     return state.palette;
 }
 
 bool hasStoredPalette() {
+    StateLock lock;
     return storedPaletteLoaded;
 }
 
 bool lastSaveOk() {
+    StateLock lock;
     return lastFlashSaveOk;
 }
 
