@@ -14,7 +14,8 @@ void begin();
 // Cập nhật số đo cảm biến (tính mức có hysteresis và vẽ lại đèn).
 void update(const sc::Readings& readings);
 
-// Gọi thường xuyên trong loop() để nháy không dùng delay().
+// Gọi thường xuyên trong loop(). Trên ESP32, begin() đã tạo task FreeRTOS riêng vẽ đèn mỗi 20 ms
+// (nháy không phụ thuộc loop() bị chặn khi mất mạng) nên hàm này không làm gì; trên máy tính vẽ trực tiếp.
 void tick();
 
 // Cập nhật trạng thái kết nối WiFi + MQTT cho bóng 2 (hệ thống).
