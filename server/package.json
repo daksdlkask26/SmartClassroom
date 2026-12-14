@@ -16,6 +16,7 @@
     "dev": "node scripts/dev.js",
     "broker": "node scripts/dev-broker.js",
     "sim": "node scripts/sim-esp32.js",
+    "admin": "node scripts/create-admin.js",
     "test": "node --test test/*.test.js",
     "test:integration": "node scripts/emulator/run.js test",
     "emulators": "node scripts/emulator/run.js start",

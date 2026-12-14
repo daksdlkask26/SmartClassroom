@@ -138,6 +138,21 @@ HiveMQ cũng có MQTT qua WebSocket ở cổng `8884` cho Web Client trong **Tro
 - Bot nhận lệnh bằng long polling, nên **chỉ một máy** được chạy mỗi bot. Máy thứ hai chạy cùng token sẽ thấy lỗi 409 trong log; đặt `PLUGINS_DISABLED=telegram` trên máy đó.
 - Telegram lỗi, mất mạng hay token sai chỉ ghi log; backend vẫn chạy và tự nối lại khi có mạng.
 
+### Tài khoản quản trị (ID 8)
+
+Đăng ký trên web luôn tạo tài khoản thường (`user`). Tài khoản quản trị (`admin`) chỉ tạo được bằng lệnh chạy trên máy chủ. Khi `AUTH_ENABLED=true` và không đặt `TELEGRAM_ADMIN_TOKEN`, chỉ admin mới vào được trang quản lý người nhận Telegram.
+
+```bash
+npm run admin -- gv_admin              # tạo admin mới, nhập mật khẩu ẩn hai lần
+npm run admin -- gv_01 --promote       # cấp quyền admin cho tài khoản đã đăng ký trên web
+npm run admin -- gv_01 --demote        # hạ về tài khoản thường
+npm run admin -- gv_admin --mode live  # chọn DB data/auth-live.sqlite (mặc định theo MODE trong .env)
+```
+
+- Mật khẩu theo quy tắc như trên web (10–128 ký tự, có cả chữ và số, khác tên đăng nhập). Lệnh không nhận mật khẩu trên dòng lệnh để mật khẩu không lọt vào lịch sử shell.
+- Chạy được khi backend đang chạy, không cần khởi động lại. Tài khoản mới đăng nhập được ngay. Phiên đang mở nhận quyền mới ở yêu cầu kế tiếp.
+- `MODE=sim` và `MODE=live` dùng hai DB riêng (`data/auth-sim.sqlite`, `data/auth-live.sqlite`). Hãy tạo admin đúng DB mà backend đang dùng.
+
 ---
 
 ## 3. Kiểm thử
@@ -304,7 +319,7 @@ Phần ghi Firestore (ID 4) và đọc lịch sử (ID 5) đã có khung chạy 
 ### Uy (ID 3, 8)
 
 - **LED (ID 3):** trang `frontend/js/pages/led.js`, route `POST /api/led/palette` và `POST /api/led/test` gửi `led/cmd` (`contract/README.md` mục 2.3, 6). Bảng màu gửi gần nhất lưu ở `data/led-<MODE>-<DEVICE_ID>.json` (`src/core/led-store.js`). Chế độ Kiểm tra đèn không được lưu, vì firmware cũng không lưu chế độ này vào flash.
-- **Đăng nhập (ID 8):** thay thân hàm trong `src/http/middleware/auth.js`, giữ nguyên chữ ký `requireAuth` / `authorizeUpgrade`.
+- **Đăng nhập (ID 8):** thay thân hàm trong `src/http/middleware/auth.js`, giữ nguyên chữ ký `requireAuth` / `authorizeUpgrade`. Tạo tài khoản quản trị bằng `npm run admin` (mục 2 "Tài khoản quản trị", `scripts/create-admin.js`).
 
 ---
 

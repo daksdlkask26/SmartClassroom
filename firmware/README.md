@@ -79,7 +79,7 @@ Chốt chung cho cả nhóm, định nghĩa trong [`include/pins.h`](include/pin
 | DHT22 (DATA) | 1 | Thành | **G4** | Đã dùng trong `main.cpp`. Nguồn 3V3, cần điện trở kéo lên 4,7-10 kΩ nếu module 4 chân trần |
 | Nút BOOT | 10 | Thành | **G0** | Có sẵn trên board |
 | MQ-135 (AO) | 2 | Tuấn | **G34** | ADC1, chỉ đọc vào, **bắt buộc chia áp** vì AO có thể lên tới 5 V |
-| WS2812 (DIN) | 3 | Uy | **G18** | Đề xuất. Cấp nguồn 5 V (chân V5) |
+| WS2812 (DIN) | 3 | Uy | **G18** | Đã dùng trên mạch (14/12). Cấp nguồn 5 V (chân V5) |
 
 Không dùng: `SD0`..`SD3`, `CMD`, `CLK` (GPIO 6-11, nối bộ nhớ flash). Tránh: G2, G5, G12, G15 (chân khởi động), `TXD`/`RXD` (cổng USB). Chân analog phải thuộc ADC1 (G32-G39) vì WiFi luôn bật. Board chỉ có một chân `3V3` và một chân `V5`, nên dùng breadboard làm thanh nguồn chung.
 
@@ -94,7 +94,7 @@ Mỗi thiết bị có file riêng để ba người sửa song song, ít xung �
 | [`dht22_sensor.*`](src/dht22_sensor.cpp) | Đọc DHT22 (ID 1) | Thành | Đã thử trên mạch (5/12): đọc được, số lên web |
 | [`mq135_sensor.*`](src/mq135_sensor.cpp) | ADC, làm nóng, hiệu chuẩn R₀ và lưu flash (ID 2) | Tuấn | Chạy trong `loop()` kể cả khi mạng chưa kết nối |
 | [`mq135_algorithm.*`](src/mq135_algorithm.cpp) | Toán ước lượng CO₂, kiểm thử trên máy tính (ID 2) | Tuấn | Xong |
-| [`led_strip.*`](src/led_strip.cpp) | Thanh LED WS2812, lưu `Preferences` (`sc_led`), lệnh `led/cmd` (ID 3) | Uy | Xong logic/compile, chưa thử trên mạch |
+| [`led_strip.*`](src/led_strip.cpp) | Thanh LED WS2812, lưu `Preferences` (`sc_led`), lệnh `led/cmd` (ID 3) | Uy | Đã thử trên mạch (14/12): thứ tự và màu 8 bóng (`NEO_GRB`), đổi bảng màu từ web và lưu flash qua khởi động lại, mất/có lại Internet, bật/tắt nguồn trong hộp. Nhịp nháy chạy trong task FreeRTOS riêng (20 ms) nên không đứng khi `loop()` bị chặn lúc mất mạng |
 | [`led_logic.*`](src/led_logic.cpp) | Logic thuần LED: ngưỡng, hysteresis, parser `led/cmd`, nhịp nháy (ID 3) | Uy | Xong, có kiểm thử C++ (`script/test-led.cjs`) |
 
 Quy ước để tránh xung đột:

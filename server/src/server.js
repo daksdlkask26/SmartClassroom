@@ -1,9 +1,8 @@
 // Ghép các phần của backend (plan.md mục 6.1). Tách khỏi index.js để kiểm thử được toàn hệ thống.
 // Thứ tự: bus/state → lịch sử → MQTT → HTTP + WebSocket → theo dõi thiết bị → plugin.
 import http from 'node:http';
-import path from 'node:path';
 import { createLoginLimiter } from './auth/limiter.js';
-import { createAuthService } from './auth/service.js';
+import { authDbFile, createAuthService } from './auth/service.js';
 import { createBus } from './core/bus.js';
 import { createDeviceWatch } from './core/device-watch.js';
 import { createLedStore } from './core/led-store.js';
@@ -27,7 +26,7 @@ export async function startServer({ config, log, host, pluginsDir }) {
   let authService = null;
   let loginLimiter = null;
   if (config.authEnabled) {
-    const authFile = path.join(config.dataDir, config.mode === 'live' ? 'auth-live.sqlite' : 'auth-sim.sqlite');
+    const authFile = authDbFile(config);
     authService = createAuthService({ file: authFile, ttlS: config.authSessionTtlS });
     loginLimiter = createLoginLimiter();
     log.child('auth').info(`Đã mở CSDL tài khoản (${authFile})`);
